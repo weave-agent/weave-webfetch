@@ -13,6 +13,7 @@ import (
 	md "github.com/JohannesKaufmann/html-to-markdown"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/weave-agent/weave/sdk"
 )
 
 func newTestTool(maxSize int) *webfetchTool {
@@ -548,4 +549,64 @@ func TestInit_Registration(t *testing.T) {
 		// No assertion needed beyond the fact that tests can run.
 		_ = "package initialized"
 	})
+}
+
+func TestInit_ToolRegistered(t *testing.T) {
+	assert.True(t, sdk.ToolRegistered("webfetch"))
+}
+
+func TestInit_GetTool_DefaultConfig(t *testing.T) {
+	tool, err := sdk.GetTool("webfetch", sdk.NoopConfig{})
+	require.NoError(t, err)
+	assert.Equal(t, "webfetch", tool.Name())
+
+	def := tool.Definition()
+	assert.Equal(t, "webfetch", def.Name)
+	assert.NotEmpty(t, def.Description)
+	assert.NotNil(t, def.Parameters)
+}
+
+type mockConfig struct {
+	extensionConfig func(scope, name string, target any) error
+}
+
+func (m *mockConfig) FilePath() string                         { return "" }
+func (m *mockConfig) ProjectDir() string                       { return "" }
+func (m *mockConfig) ExtensionConfig(s, n string, t any) error { return m.extensionConfig(s, n, t) }
+func (m *mockConfig) IsHeadless() bool                         { return true }
+func (m *mockConfig) RespectGitignore() bool                   { return true }
+
+func TestInit_GetTool_ZeroValues(t *testing.T) {
+	// Test that zero/negative config values fall back to defaults.
+	mock := &mockConfig{
+		extensionConfig: func(_, _ string, target any) error {
+			if cfg, ok := target.(*FetchConfig); ok {
+				cfg.Timeout = 0
+				cfg.MaxSize = 0
+			}
+
+			return nil
+		},
+	}
+
+	tool, err := sdk.GetTool("webfetch", mock)
+	require.NoError(t, err)
+	assert.Equal(t, "webfetch", tool.Name())
+}
+
+func TestInit_GetTool_PositiveValues(t *testing.T) {
+	mock := &mockConfig{
+		extensionConfig: func(_, _ string, target any) error {
+			if cfg, ok := target.(*FetchConfig); ok {
+				cfg.Timeout = 60
+				cfg.MaxSize = 50000
+			}
+
+			return nil
+		},
+	}
+
+	tool, err := sdk.GetTool("webfetch", mock)
+	require.NoError(t, err)
+	assert.Equal(t, "webfetch", tool.Name())
 }

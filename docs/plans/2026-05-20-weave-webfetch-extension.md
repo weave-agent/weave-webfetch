@@ -91,11 +91,11 @@ Add a `webfetch` tool to weave that fetches content from URLs and returns clean 
 
 ### Task 4: Polish and validate
 
-- [ ] Add tool description markdown file (`webfetch.md`)
-- [ ] Verify tool definition JSON schema is correct
-- [ ] Run linter: `make lint` or `golangci-lint run`
-- [ ] Run formatter: `make fmt`
-- [ ] Verify test coverage is 80%+
+- [x] Add tool description markdown file (`webfetch.md`)
+- [x] Verify tool definition JSON schema is correct
+- [x] Run linter: `make lint` or `golangci-lint run`
+- [x] Run formatter: `make fmt`
+- [x] Verify test coverage is 80%+
 
 ### Task 5: Integration test with weave core
 
