@@ -559,11 +559,11 @@ func TestFetchURL_204NoContent(t *testing.T) {
 func TestFetchURL_UTF8Truncation(t *testing.T) {
 	// Multi-byte UTF-8 characters: each "é" is 2 bytes (0xC3 0xA9).
 	// Create content where truncation splits a multi-byte character.
-	// Content = 98*a + é + 100*b = 200 bytes total.
+	// Content = 99*a + é + 100*b = 201 bytes total.
 	// maxSize=100: LimitReader reads 101 bytes, truncated to 100.
-	// Bytes 0-97 are "a", byte 98 is 0xC3 (first byte of é), byte 99 would be 0xA9.
+	// Bytes 0-98 are "a", byte 99 is 0xC3 (first byte of é).
 	// The truncation splits the 2-byte é, leaving an invalid trailing 0xC3.
-	content := strings.Repeat("a", 98) + "é" + strings.Repeat("b", 100)
+	content := strings.Repeat("a", 99) + "é" + strings.Repeat("b", 100)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -975,4 +975,68 @@ func TestInit_DialContext_BlockedUnspecified(t *testing.T) {
 	_, err = wt.fetchURL(context.Background(), "http://[::]:12345/", "text")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "blocked")
+}
+
+func TestInit_DialContext_BlockedHostname(t *testing.T) {
+	tool, err := sdk.GetTool("webfetch", sdk.NoopConfig{})
+	require.NoError(t, err)
+
+	wt, ok := tool.(*webfetchTool)
+	require.True(t, ok)
+
+	_, err = wt.fetchURL(context.Background(), "http://localhost:12345/", "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "blocked")
+}
+
+func TestValidateURL_EmptyHost(t *testing.T) {
+	err := validateURL("http://")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "host")
+}
+
+func TestFetchURL_ExtractContentError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<p>test</p>"))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	_, err := tool.fetchURL(context.Background(), server.URL, "xml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "extract content")
+}
+
+func TestAppendTruncationNotice_SmallMaxSize(t *testing.T) {
+	// When maxSize is smaller than the minNotice, chosenNotice should be empty.
+	result := appendTruncationNotice("hello", 5)
+	assert.Equal(t, "hello", result)
+	assert.LessOrEqual(t, len(result), 5)
+}
+
+// successRoundTripper returns a successful HTTP response with the given body.
+type successRoundTripper struct {
+	body string
+}
+
+func (s *successRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(s.body)),
+		Header:     http.Header{"Content-Type": []string{"text/html"}},
+	}, nil
+}
+
+func TestExecute_Success(t *testing.T) {
+	tool := &webfetchTool{
+		maxSize: 10000,
+		httpClient: &http.Client{
+			Transport: &successRoundTripper{body: "<html><body><p>hello from server</p></body></html>"},
+		},
+	}
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "https://example.com"})
+	require.NoError(t, err)
+	assert.False(t, result.IsError)
+	assert.Contains(t, result.Content, "hello from server")
 }
