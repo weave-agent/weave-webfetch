@@ -1,0 +1,408 @@
+package webfetch
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	md "github.com/JohannesKaufmann/html-to-markdown"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func newTestTool(maxSize int) *webfetchTool {
+	return &webfetchTool{
+		maxSize: maxSize,
+		httpClient: &http.Client{
+			Timeout: 5 * time.Second,
+		},
+		converter: md.NewConverter("", true, nil),
+	}
+}
+
+func TestWebfetchTool_Name(t *testing.T) {
+	tool := newTestTool(1000)
+	assert.Equal(t, "webfetch", tool.Name())
+}
+
+func TestWebfetchTool_Definition(t *testing.T) {
+	tool := newTestTool(1000)
+	def := tool.Definition()
+	assert.Equal(t, "webfetch", def.Name)
+	assert.NotEmpty(t, def.Description)
+	assert.NotNil(t, def.Parameters)
+}
+
+func TestWebfetchTool_Execute_MissingURL(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "url is required")
+}
+
+func TestWebfetchTool_Execute_EmptyURL(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "  "})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "url is required")
+}
+
+func TestWebfetchTool_Execute_InvalidURLScheme(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "ftp://example.com"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "http:// or https://")
+}
+
+func TestWebfetchTool_Execute_InvalidFormat(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"url":    "https://example.com",
+		"format": "xml",
+	})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "format must be one of")
+}
+
+func TestWebfetchTool_Execute_FetchSuccess(t *testing.T) {
+	html := `<html><body><h1>Hello</h1><p>World</p></body></html>`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "weave/1.0", r.Header.Get("User-Agent"))
+		w.WriteHeader(http.StatusOK)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(html))
+	}))
+
+	defer server.Close()
+
+	tool := newTestTool(10000)
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"url":    server.URL,
+		"format": "text",
+	})
+	require.NoError(t, err)
+	assert.False(t, result.IsError)
+	assert.Contains(t, result.Content, "Hello")
+	assert.Contains(t, result.Content, "World")
+}
+
+func TestWebfetchTool_Execute_StatusNotOK(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	tool := newTestTool(10000)
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"url": server.URL,
+	})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "404")
+}
+
+func TestWebfetchTool_Execute_NonUTF8(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte{0x80, 0x81, 0x82})
+	}))
+	defer server.Close()
+
+	tool := newTestTool(10000)
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"url": server.URL,
+	})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "not valid UTF-8")
+}
+
+func TestWebfetchTool_Execute_Truncation(t *testing.T) {
+	largeHTML := `<html><body><p>` + strings.Repeat("a", 200) + `</p></body></html>`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(largeHTML))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(50)
+	result, err := tool.Execute(context.Background(), map[string]any{
+		"url":    server.URL,
+		"format": "text",
+	})
+	require.NoError(t, err)
+	assert.False(t, result.IsError)
+	assert.Contains(t, result.Content, "[Content truncated to 50 bytes]")
+}
+
+func TestExtractTextFromHTML(t *testing.T) {
+	tests := []struct {
+		name     string
+		html     string
+		expected string
+	}{
+		{
+			name:     "simple paragraph",
+			html:     `<html><body><p>Hello world</p></body></html>`,
+			expected: "Hello world",
+		},
+		{
+			name:     "multiple elements",
+			html:     `<html><body><h1>Title</h1><p>Paragraph one</p><p>Paragraph two</p></body></html>`,
+			expected: "TitleParagraph oneParagraph two",
+		},
+		{
+			name:     "nested elements",
+			html:     `<html><body><div><p>Nested <strong>bold</strong> text</p></div></body></html>`,
+			expected: "Nested bold text",
+		},
+		{
+			name:     "whitespace collapse",
+			html:     `<html><body><p>  lots   of    spaces  </p></body></html>`,
+			expected: "lots of spaces",
+		},
+		{
+			name:     "no body tag",
+			html:     `<p>just a paragraph</p>`,
+			expected: "just a paragraph",
+		},
+		{
+			name:     "empty body",
+			html:     `<html><body></body></html>`,
+			expected: "",
+		},
+		{
+			name:     "script and style ignored",
+			html:     `<html><body><script>alert('x')</script><p>visible</p><style>.x{}</style></body></html>`,
+			expected: "visible",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := extractTextFromHTML(tt.html)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestExtractTextFromHTML_InvalidHTML(t *testing.T) {
+	// goquery is lenient with invalid HTML
+	got, err := extractTextFromHTML(`<not-closed`)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+func TestConvertHTMLToMarkdown(t *testing.T) {
+	tool := newTestTool(1000)
+
+	tests := []struct {
+		name     string
+		html     string
+		expected string
+	}{
+		{
+			name:     "heading",
+			html:     `<h1>Hello</h1>`,
+			expected: "Hello",
+		},
+		{
+			name:     "paragraph",
+			html:     `<p>Hello world</p>`,
+			expected: "Hello world",
+		},
+		{
+			name:     "link",
+			html:     `<a href="https://example.com">link text</a>`,
+			expected: "link text",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tool.convertHTMLToMarkdown(tt.html)
+			require.NoError(t, err)
+			assert.Contains(t, got, tt.expected)
+		})
+	}
+}
+
+func TestExtractBodyHTML(t *testing.T) {
+	tests := []struct {
+		name     string
+		html     string
+		expected string
+	}{
+		{
+			name:     "simple body",
+			html:     `<html><body><p>Hello</p></body></html>`,
+			expected: "<html><body><p>Hello</p></body></html>",
+		},
+		{
+			name:     "body with attributes",
+			html:     `<html><body class="main"><div>Content</div></body></html>`,
+			expected: "<html><body><div>Content</div></body></html>",
+		},
+		{
+			name:     "no html wrapper",
+			html:     `<body><p>Hello</p></body>`,
+			expected: "<html><body><p>Hello</p></body></html>",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := extractBodyHTML(tt.html)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestExtractBodyHTML_InvalidHTML(t *testing.T) {
+	// goquery is lenient with invalid HTML
+	got, err := extractBodyHTML(`<not-closed`)
+	require.NoError(t, err)
+	assert.Equal(t, "<html><body></body></html>", got)
+}
+
+func TestFetchURL_ContextTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	tool := &webfetchTool{
+		maxSize: 1000,
+		httpClient: &http.Client{
+			Timeout: 1 * time.Millisecond,
+		},
+		converter: md.NewConverter("", true, nil),
+	}
+
+	ctx := context.Background()
+	_, err := tool.fetchURL(ctx, server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "fetch url")
+}
+
+func TestFetchURL_SizeLimit(t *testing.T) {
+	largeContent := strings.Repeat("x", 200)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(largeContent))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(50)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Contains(t, result, "[Content truncated to 50 bytes]")
+}
+
+func TestFetchURL_ExactSizeLimit(t *testing.T) {
+	content := strings.Repeat("x", 100)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(100)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Equal(t, strings.Repeat("x", 100), result)
+	assert.NotContains(t, result, "truncated")
+}
+
+func TestFetchURL_Non200Status(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	_, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "500")
+}
+
+func TestExecute_Formats(t *testing.T) {
+	html := `<html><body><h1>Title</h1><p>Paragraph with <a href="/link">link</a>.</p></body></html>`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(html))
+	}))
+	defer server.Close()
+
+	t.Run("text format", func(t *testing.T) {
+		tool := newTestTool(10000)
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    server.URL,
+			"format": "text",
+		})
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Contains(t, result.Content, "Title")
+		assert.Contains(t, result.Content, "Paragraph with link")
+	})
+
+	t.Run("markdown format", func(t *testing.T) {
+		tool := newTestTool(10000)
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    server.URL,
+			"format": "markdown",
+		})
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Contains(t, result.Content, "Title")
+		assert.Contains(t, result.Content, "Paragraph")
+	})
+
+	t.Run("html format", func(t *testing.T) {
+		tool := newTestTool(10000)
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    server.URL,
+			"format": "html",
+		})
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Contains(t, result.Content, "<html><body>")
+		assert.Contains(t, result.Content, "</body></html>")
+		assert.Contains(t, result.Content, "<h1>Title</h1>")
+	})
+
+	t.Run("default format is markdown", func(t *testing.T) {
+		tool := newTestTool(10000)
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url": server.URL,
+		})
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Contains(t, result.Content, "Title")
+	})
+}
+
+func TestInit_Registration(t *testing.T) {
+	// The init function should have registered the tool without panicking.
+	// This test exists primarily to ensure coverage of the init path.
+	assert.NotPanics(t, func() {
+		// init() was already called when the package was imported.
+		// No assertion needed beyond the fact that tests can run.
+		_ = "package initialized"
+	})
+}

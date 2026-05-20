@@ -1,13 +1,222 @@
 // Package webfetch provides a weave tool extension for fetching web content.
 package webfetch
 
-import "github.com/weave-agent/weave/sdk"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
 
-// FetchConfig holds configuration for the webfetch tool.
+	md "github.com/JohannesKaufmann/html-to-markdown"
+	"github.com/PuerkitoBio/goquery"
+	"github.com/weave-agent/weave/sdk"
+)
+
+const (
+	paramURL    = "url"
+	paramFormat = "format"
+
+	formatText     = "text"
+	formatMarkdown = "markdown"
+	formatHTML     = "html"
+
+	defaultTimeout = 30
+	defaultMaxSize = 100000
+)
+
+// FetchConfig holds per-tool settings for the webfetch tool.
 type FetchConfig struct {
 	Timeout int `json:"timeout" default:"30" env:"TIMEOUT"`
 	MaxSize int `json:"max_size" default:"100000" env:"MAX_SIZE"`
 }
 
-// Ensure the config type is used, satisfying static analysis.
-var _ = sdk.Tool(nil)
+type webfetchTool struct {
+	maxSize    int
+	httpClient *http.Client
+	converter  *md.Converter
+}
+
+//nolint:gochecknoinits // SDK pattern requires init() for tool registration.
+func init() {
+	sdk.RegisterTool("webfetch", func(_ sdk.Config, _ sdk.PreferenceReader, cfg FetchConfig) (sdk.Tool, error) {
+		timeout := cfg.Timeout
+		if timeout <= 0 {
+			timeout = defaultTimeout
+		}
+
+		maxSize := cfg.MaxSize
+		if maxSize <= 0 {
+			maxSize = defaultMaxSize
+		}
+
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.MaxIdleConns = 100
+		transport.MaxIdleConnsPerHost = 10
+		transport.IdleConnTimeout = 90 * time.Second
+
+		return &webfetchTool{
+			maxSize: maxSize,
+			httpClient: &http.Client{
+				Timeout:   time.Duration(timeout) * time.Second,
+				Transport: transport,
+			},
+			converter: md.NewConverter("", true, nil),
+		}, nil
+	})
+}
+
+func (t *webfetchTool) Name() string { return "webfetch" }
+
+func (t *webfetchTool) Definition() sdk.ToolDef {
+	return sdk.ToolDef{
+		Name:        "webfetch",
+		Description: "Fetch content from a URL and return it as text, markdown, or HTML. No API key required.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				paramURL: map[string]any{
+					"type":        "string",
+					"description": "URL to fetch. Must start with http:// or https://.",
+				},
+				paramFormat: map[string]any{
+					"type":        "string",
+					"description": "Output format: text, markdown, or html. Default is markdown.",
+					"enum":        []string{formatText, formatMarkdown, formatHTML},
+				},
+			},
+			"required":             []string{paramURL},
+			"additionalProperties": false,
+		},
+	}
+}
+
+func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.ToolResult, error) {
+	url, ok := args[paramURL].(string)
+	if !ok || strings.TrimSpace(url) == "" {
+		return sdk.ToolResult{Content: "error: url is required and must be non-empty", IsError: true}, nil
+	}
+
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return sdk.ToolResult{Content: "error: url must start with http:// or https://", IsError: true}, nil
+	}
+
+	format := formatMarkdown
+
+	if v, ok := args[paramFormat]; ok {
+		if s, ok := v.(string); ok && s != "" {
+			format = s
+		}
+	}
+
+	if format != formatText && format != formatMarkdown && format != formatHTML {
+		return sdk.ToolResult{Content: fmt.Sprintf("error: format must be one of: text, markdown, html (got %q)", format), IsError: true}, nil
+	}
+
+	content, err := t.fetchURL(ctx, url, format)
+	if err != nil {
+		return sdk.ToolResult{Content: fmt.Sprintf("error: %s", err), IsError: true}, nil
+	}
+
+	return sdk.ToolResult{Content: content, IsError: false}, nil
+}
+
+func (t *webfetchTool) fetchURL(ctx context.Context, url, format string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return "", fmt.Errorf("create request: %w", err)
+	}
+
+	req.Header.Set("User-Agent", "weave/1.0")
+
+	resp, err := t.httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetch url: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(t.maxSize)+1))
+	if err != nil {
+		return "", fmt.Errorf("read body: %w", err)
+	}
+
+	if !utf8.Valid(body) {
+		return "", errors.New("response body is not valid UTF-8")
+	}
+
+	content := string(body)
+
+	truncated := len(content) > t.maxSize
+	if truncated {
+		content = content[:t.maxSize]
+	}
+
+	extracted, err := t.extractContent(content, format)
+	if err != nil {
+		return "", fmt.Errorf("extract content: %w", err)
+	}
+
+	if truncated {
+		extracted += fmt.Sprintf("\n\n[Content truncated to %d bytes]", t.maxSize)
+	}
+
+	return extracted, nil
+}
+
+func (t *webfetchTool) extractContent(htmlContent, format string) (string, error) {
+	switch format {
+	case formatText:
+		return extractTextFromHTML(htmlContent)
+	case formatMarkdown:
+		return t.convertHTMLToMarkdown(htmlContent)
+	case formatHTML:
+		return extractBodyHTML(htmlContent)
+	default:
+		return "", fmt.Errorf("unsupported format: %s", format)
+	}
+}
+
+func extractTextFromHTML(htmlContent string) (string, error) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlContent))
+	if err != nil {
+		return "", fmt.Errorf("parse html: %w", err)
+	}
+
+	// Remove non-visible elements.
+	doc.Find("script, style").Remove()
+
+	text := doc.Find("body").Text()
+	fields := strings.Fields(text)
+
+	return strings.Join(fields, " "), nil
+}
+
+func (t *webfetchTool) convertHTMLToMarkdown(htmlContent string) (string, error) {
+	markdown, err := t.converter.ConvertString(htmlContent)
+	if err != nil {
+		return "", fmt.Errorf("convert to markdown: %w", err)
+	}
+
+	return markdown, nil
+}
+
+func extractBodyHTML(htmlContent string) (string, error) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlContent))
+	if err != nil {
+		return "", fmt.Errorf("parse html: %w", err)
+	}
+
+	bodyHTML, err := doc.Find("body").Html()
+	if err != nil {
+		return "", fmt.Errorf("extract body: %w", err)
+	}
+
+	return "<html><body>" + bodyHTML + "</body></html>", nil
+}

@@ -58,26 +58,26 @@ Add a `webfetch` tool to weave that fetches content from URLs and returns clean 
 
 ### Task 2: Implement webfetch tool core
 
-- [ ] Create `webfetch.go` with config struct:
+- [x] Create `webfetch.go` with config struct:
   ```go
   type FetchConfig struct {
       Timeout int `json:"timeout" default:"30" env:"TIMEOUT"`
       MaxSize int `json:"max_size" default:"100000" env:"MAX_SIZE"`
   }
   ```
-- [ ] Implement `webfetchTool` struct with `sdk.Tool` interface
-- [ ] Implement `init()` with `sdk.RegisterTool[FetchConfig]`
-- [ ] Implement HTTP fetching:
+- [x] Implement `webfetchTool` struct with `sdk.Tool` interface
+- [x] Implement `init()` with `sdk.RegisterTool[FetchConfig]`
+- [x] Implement HTTP fetching:
   - Validate URL starts with `http://` or `https://`
   - HTTP GET with `User-Agent: weave/1.0` header
   - Context-aware timeout
   - Read body with `io.LimitReader` to `max_size`
   - Validate UTF-8
-- [ ] Implement content extraction by format:
+- [x] Implement content extraction by format:
   - `text`: `goquery` → `doc.Find("body").Text()` → collapse whitespace with `strings.Fields`
   - `markdown`: `html-to-markdown` converter on full HTML
   - `html`: `goquery` → `doc.Find("body").Html()`, wrap in `<html><body>`
-- [ ] Implement truncation: if content exceeds `max_size`, truncate and append notice
+- [x] Implement truncation: if content exceeds `max_size`, truncate and append notice
 
 ### Task 3: Write tests for webfetch tool
 
