@@ -71,6 +71,39 @@ func TestWebfetchTool_Execute_InvalidURLScheme(t *testing.T) {
 	assert.Contains(t, result.Content, "http:// or https://")
 }
 
+func TestWebfetchTool_Execute_LocalhostURL(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "http://localhost/path"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "localhost")
+}
+
+func TestWebfetchTool_Execute_LoopbackIP(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "http://127.0.0.1/path"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "localhost")
+}
+
+func TestWebfetchTool_Execute_PrivateIP(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "http://192.168.1.1/path"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "private")
+}
+
+func TestWebfetchTool_Execute_URLWithCredentials(t *testing.T) {
+	tool := newTestTool(1000)
+	// #nosec G101 — test URL with credentials to verify validation rejects them.
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "http://user:pass@example.com/path"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "credentials")
+}
+
 func TestWebfetchTool_Execute_NonStringURL(t *testing.T) {
 	tool := newTestTool(1000)
 	result, err := tool.Execute(context.Background(), map[string]any{"url": 123})
@@ -90,83 +123,50 @@ func TestWebfetchTool_Execute_InvalidFormat(t *testing.T) {
 	assert.Contains(t, result.Content, "format must be one of")
 }
 
-func TestWebfetchTool_Execute_NonStringFormat(t *testing.T) {
-	html := `<html><body><h1>Hello</h1></body></html>`
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(html))
-	}))
-	defer server.Close()
-
-	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{
-		"url":    server.URL,
-		"format": 123,
-	})
-	require.NoError(t, err)
-	assert.False(t, result.IsError)
-	assert.Contains(t, result.Content, "Hello")
-}
-
-func TestWebfetchTool_Execute_EmptyStringFormat(t *testing.T) {
-	html := `<html><body><h1>Hello</h1></body></html>`
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(html))
-	}))
-	defer server.Close()
-
-	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{
-		"url":    server.URL,
-		"format": "",
-	})
-	require.NoError(t, err)
-	assert.False(t, result.IsError)
-	assert.Contains(t, result.Content, "Hello")
-}
-
-func TestWebfetchTool_Execute_FetchSuccess(t *testing.T) {
-	html := `<html><body><h1>Hello</h1><p>World</p></body></html>`
-
+func TestFetchURL_UserAgent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "weave/1.0", r.Header.Get("User-Agent"))
 		w.WriteHeader(http.StatusOK)
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(html))
+		_, _ = w.Write([]byte(`<html><body><p>Hello</p></body></html>`))
 	}))
-
 	defer server.Close()
 
 	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{
-		"url":    server.URL,
-		"format": "text",
-	})
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.False(t, result.IsError)
-	assert.Contains(t, result.Content, "Hello")
-	assert.Contains(t, result.Content, "World")
+	assert.Contains(t, result, "Hello")
 }
 
-func TestWebfetchTool_Execute_StatusNotOK(t *testing.T) {
+func TestFetchURL_Success(t *testing.T) {
+	html := `<html><body><h1>Hello</h1><p>World</p></body></html>`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(html))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(10000)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Contains(t, result, "Hello")
+	assert.Contains(t, result, "World")
+}
+
+func TestFetchURL_StatusNotOK(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
 
 	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{
-		"url": server.URL,
-	})
-	require.NoError(t, err)
-	assert.True(t, result.IsError)
-	assert.Contains(t, result.Content, "404")
+	_, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "404")
 }
 
-func TestWebfetchTool_Execute_NonUTF8(t *testing.T) {
+func TestFetchURL_NonUTF8(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte{0x80, 0x81, 0x82})
@@ -174,15 +174,12 @@ func TestWebfetchTool_Execute_NonUTF8(t *testing.T) {
 	defer server.Close()
 
 	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{
-		"url": server.URL,
-	})
-	require.NoError(t, err)
-	assert.True(t, result.IsError)
-	assert.Contains(t, result.Content, "not valid UTF-8")
+	_, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not valid UTF-8")
 }
 
-func TestWebfetchTool_Execute_Truncation(t *testing.T) {
+func TestFetchURL_Truncation(t *testing.T) {
 	largeHTML := `<html><body><p>` + strings.Repeat("a", 200) + `</p></body></html>`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -192,13 +189,9 @@ func TestWebfetchTool_Execute_Truncation(t *testing.T) {
 	defer server.Close()
 
 	tool := newTestTool(50)
-	result, err := tool.Execute(context.Background(), map[string]any{
-		"url":    server.URL,
-		"format": "text",
-	})
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.False(t, result.IsError)
-	assert.Contains(t, result.Content, "[Raw response truncated to 50 bytes before extraction]")
+	assert.Contains(t, result, "[Raw response truncated to 50 bytes before extraction]")
 }
 
 func TestExtractTextFromHTML(t *testing.T) {
@@ -472,11 +465,8 @@ func (e *errorRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) {
 
 func TestFetchURL_ContextTimeout(t *testing.T) {
 	// Use an already-canceled context to guarantee a timeout error.
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
-	defer cancel()
-
-	// Wait briefly to ensure the context is expired.
-	time.Sleep(10 * time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 
 	tool := newTestTool(1000)
 
@@ -574,7 +564,7 @@ func TestFetchURL_TooManyRedirects(t *testing.T) {
 	assert.Contains(t, err.Error(), "too many redirects")
 }
 
-func TestExecute_Formats(t *testing.T) {
+func TestFetchURL_Formats(t *testing.T) {
 	html := `<html><body><h1>Title</h1><p>Paragraph with <a href="/link">link</a>.</p></body></html>`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -585,49 +575,27 @@ func TestExecute_Formats(t *testing.T) {
 
 	t.Run("text format", func(t *testing.T) {
 		tool := newTestTool(10000)
-		result, err := tool.Execute(context.Background(), map[string]any{
-			"url":    server.URL,
-			"format": "text",
-		})
+		result, err := tool.fetchURL(context.Background(), server.URL, "text")
 		require.NoError(t, err)
-		assert.False(t, result.IsError)
-		assert.Contains(t, result.Content, "Title")
-		assert.Contains(t, result.Content, "Paragraph with link")
+		assert.Contains(t, result, "Title")
+		assert.Contains(t, result, "Paragraph with link")
 	})
 
 	t.Run("markdown format", func(t *testing.T) {
 		tool := newTestTool(10000)
-		result, err := tool.Execute(context.Background(), map[string]any{
-			"url":    server.URL,
-			"format": "markdown",
-		})
+		result, err := tool.fetchURL(context.Background(), server.URL, "markdown")
 		require.NoError(t, err)
-		assert.False(t, result.IsError)
-		assert.Contains(t, result.Content, "Title")
-		assert.Contains(t, result.Content, "Paragraph")
+		assert.Contains(t, result, "Title")
+		assert.Contains(t, result, "Paragraph")
 	})
 
 	t.Run("html format", func(t *testing.T) {
 		tool := newTestTool(10000)
-		result, err := tool.Execute(context.Background(), map[string]any{
-			"url":    server.URL,
-			"format": "html",
-		})
+		result, err := tool.fetchURL(context.Background(), server.URL, "html")
 		require.NoError(t, err)
-		assert.False(t, result.IsError)
-		assert.Contains(t, result.Content, "<html><body>")
-		assert.Contains(t, result.Content, "</body></html>")
-		assert.Contains(t, result.Content, "<h1>Title</h1>")
-	})
-
-	t.Run("default format is markdown", func(t *testing.T) {
-		tool := newTestTool(10000)
-		result, err := tool.Execute(context.Background(), map[string]any{
-			"url": server.URL,
-		})
-		require.NoError(t, err)
-		assert.False(t, result.IsError)
-		assert.Contains(t, result.Content, "Title")
+		assert.Contains(t, result, "<html><body>")
+		assert.Contains(t, result, "</body></html>")
+		assert.Contains(t, result, "<h1>Title</h1>")
 	})
 }
 

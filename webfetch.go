@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -102,13 +104,13 @@ func (t *webfetchTool) Definition() sdk.ToolDef {
 }
 
 func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.ToolResult, error) {
-	url, ok := args[paramURL].(string)
-	if !ok || strings.TrimSpace(url) == "" {
+	rawURL, ok := args[paramURL].(string)
+	if !ok || strings.TrimSpace(rawURL) == "" {
 		return sdk.ToolResult{Content: "error: url is required and must be non-empty", IsError: true}, nil
 	}
 
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return sdk.ToolResult{Content: "error: url must start with http:// or https://", IsError: true}, nil
+	if err := validateURL(rawURL); err != nil {
+		return sdk.ToolResult{Content: fmt.Sprintf("error: %s", err), IsError: true}, nil
 	}
 
 	format := formatMarkdown
@@ -123,7 +125,7 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 		return sdk.ToolResult{Content: fmt.Sprintf("error: format must be one of: text, markdown, html (got %q)", format), IsError: true}, nil
 	}
 
-	content, err := t.fetchURL(ctx, url, format)
+	content, err := t.fetchURL(ctx, rawURL, format)
 	if err != nil {
 		return sdk.ToolResult{Content: fmt.Sprintf("error: %s", err), IsError: true}, nil
 	}
@@ -131,8 +133,45 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 	return sdk.ToolResult{Content: content, IsError: false}, nil
 }
 
-func (t *webfetchTool) fetchURL(ctx context.Context, url, format string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+func validateURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return errors.New("invalid URL")
+	}
+
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("url must use http:// or https://")
+	}
+
+	if u.Host == "" {
+		return errors.New("url must have a host")
+	}
+
+	// Block embedded credentials.
+	if u.User != nil {
+		return errors.New("url must not contain credentials")
+	}
+
+	host := u.Hostname()
+
+	// Block localhost and common loopback names.
+	lowerHost := strings.ToLower(host)
+	if lowerHost == "localhost" || lowerHost == "127.0.0.1" || lowerHost == "::1" || lowerHost == "0.0.0.0" {
+		return errors.New("url must not point to localhost or loopback addresses")
+	}
+
+	// Block private, loopback, and link-local IP addresses.
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return errors.New("url must not point to private or internal IP addresses")
+		}
+	}
+
+	return nil
+}
+
+func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
 	}
