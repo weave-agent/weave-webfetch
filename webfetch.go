@@ -61,13 +61,18 @@ func init() {
 			maxSize = maxMaxSize
 		}
 
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = nil // Disable proxies to prevent SSRF via proxy-side DNS resolution.
-		transport.MaxIdleConns = 100
-		transport.MaxIdleConnsPerHost = 10
-		transport.IdleConnTimeout = 90 * time.Second
+		transport := &http.Transport{
+			Proxy:                 nil, // Disable proxies to prevent SSRF via proxy-side DNS resolution.
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   10,
+			IdleConnTimeout:       90 * time.Second,
+			ForceAttemptHTTP2:     true,
+			MaxConnsPerHost:       0,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
 
-		dialer := &net.Dialer{}
+		dialer := &net.Dialer{Timeout: 10 * time.Second}
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
@@ -166,7 +171,12 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 	format := formatMarkdown
 
 	if v, ok := args[paramFormat]; ok {
-		if s, ok := v.(string); ok && s != "" {
+		s, ok := v.(string)
+		if !ok {
+			return sdk.ToolResult{Content: fmt.Sprintf("error: format must be a string (got %T)", v), IsError: true}, nil
+		}
+
+		if s != "" {
 			format = s
 		}
 	}
@@ -184,7 +194,7 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 }
 
 func isBlockedIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
 		return true
 	}
 
@@ -216,6 +226,11 @@ func validateURL(rawURL string) error {
 	}
 
 	host := u.Hostname()
+
+	// Reject IPv6 zone identifiers which can bypass IP-based checks.
+	if strings.Contains(host, "%") {
+		return errors.New("url must not contain IPv6 zone identifiers")
+	}
 
 	// Block localhost and common loopback names.
 	lowerHost := strings.ToLower(host)
@@ -254,7 +269,7 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
@@ -299,7 +314,14 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 	}
 
 	if truncated {
-		extracted += fmt.Sprintf("\n\n[Raw response truncated to %d bytes before extraction]", t.maxSize)
+		notice := fmt.Sprintf("\n\n[Raw response truncated to %d bytes before extraction]", t.maxSize)
+		if len(notice) < t.maxSize {
+			if len(extracted)+len(notice) > t.maxSize {
+				extracted = extracted[:max(0, t.maxSize-len(notice))]
+			}
+
+			extracted += notice
+		}
 	}
 
 	return extracted, nil

@@ -203,10 +203,10 @@ func TestFetchURL_Truncation(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tool := newTestTool(50)
+	tool := newTestTool(100)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 50 bytes before extraction]")
+	assert.Contains(t, result, "[Raw response truncated to 100 bytes before extraction]")
 }
 
 func TestExtractTextFromHTML(t *testing.T) {
@@ -500,10 +500,10 @@ func TestFetchURL_SizeLimit(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tool := newTestTool(50)
+	tool := newTestTool(100)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 50 bytes before extraction]")
+	assert.Contains(t, result, "[Raw response truncated to 100 bytes before extraction]")
 }
 
 func TestFetchURL_ExactSizeLimit(t *testing.T) {
@@ -535,14 +535,39 @@ func TestFetchURL_Non200Status(t *testing.T) {
 	assert.Contains(t, err.Error(), "500")
 }
 
+func TestFetchURL_201Created(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("<html><body><p>created</p></body></html>"))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Equal(t, "created", result)
+}
+
+func TestFetchURL_204NoContent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Empty(t, result)
+}
+
 func TestFetchURL_UTF8Truncation(t *testing.T) {
 	// Multi-byte UTF-8 characters: each "é" is 2 bytes (0xC3 0xA9).
 	// Create content where truncation splits a multi-byte character.
-	// Content = 48*a + é + 100*b = 150 bytes total.
-	// maxSize=49: LimitReader reads 50 bytes, truncated to 49.
-	// Bytes 0-47 are "a", byte 48 is 0xC3 (first byte of é), byte 49 would be 0xA9.
+	// Content = 98*a + é + 100*b = 200 bytes total.
+	// maxSize=100: LimitReader reads 101 bytes, truncated to 100.
+	// Bytes 0-97 are "a", byte 98 is 0xC3 (first byte of é), byte 99 would be 0xA9.
 	// The truncation splits the 2-byte é, leaving an invalid trailing 0xC3.
-	content := strings.Repeat("a", 48) + "é" + strings.Repeat("b", 100)
+	content := strings.Repeat("a", 98) + "é" + strings.Repeat("b", 100)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -551,12 +576,32 @@ func TestFetchURL_UTF8Truncation(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tool := newTestTool(49)
+	tool := newTestTool(100)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 49 bytes before extraction]")
+	assert.Contains(t, result, "[Raw response truncated to 100 bytes before extraction]")
 	// The result should be valid UTF-8 (no split multi-byte characters)
 	assert.True(t, utf8.ValidString(result), "truncated result must be valid UTF-8")
+}
+
+func TestFetchURL_TruncationNoticeWithinMaxSize(t *testing.T) {
+	// Content is larger than maxSize bytes of visible text.
+	// The truncation notice should not push the total output beyond maxSize.
+	content := "<html><body>" + strings.Repeat("x", 100) + "</body></html>"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+
+	maxSize := 100
+	tool := newTestTool(maxSize)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Contains(t, result, "[Raw response truncated to")
+	assert.LessOrEqual(t, len(result), maxSize, "final output must not exceed maxSize")
 }
 
 func TestFetchURL_UnsupportedContentType(t *testing.T) {
@@ -739,6 +784,14 @@ func TestExecute_EmptyFormat(t *testing.T) {
 	assert.NotNil(t, result)
 }
 
+func TestExecute_NonStringFormat(t *testing.T) {
+	tool := newTestTool(10000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "https://example.com", "format": 42})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "format must be a string")
+}
+
 func TestIsBlockedIP_CGNATAndUnspecified(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -764,6 +817,34 @@ func TestIsBlockedIP_CGNATAndUnspecified(t *testing.T) {
 			assert.Equal(t, tt.blocked, isBlockedIP(ip))
 		})
 	}
+}
+
+func TestIsBlockedIP_Multicast(t *testing.T) {
+	tests := []struct {
+		name    string
+		ip      string
+		blocked bool
+	}{
+		{"IPv4 multicast 224.0.0.1", "224.0.0.1", true},
+		{"IPv4 multicast 239.255.255.255", "239.255.255.255", true},
+		{"IPv6 multicast ff02::1", "ff02::1", true},
+		{"IPv6 multicast ff00::1", "ff00::1", true},
+		{"public IP", "8.8.8.8", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ip := net.ParseIP(tt.ip)
+			require.NotNil(t, ip)
+			assert.Equal(t, tt.blocked, isBlockedIP(ip))
+		})
+	}
+}
+
+func TestValidateURL_IPv6ZoneID(t *testing.T) {
+	err := validateURL("http://[::1%25eth0]/")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "zone")
 }
 
 func TestValidateURL_IPv6Loopback(t *testing.T) {
