@@ -99,11 +99,11 @@ Add a `webfetch` tool to weave that fetches content from URLs and returns clean 
 
 ### Task 5: Integration test with weave core
 
-- [ ] Install extension locally: `weave install /path/to/webfetch`
-- [ ] Verify `weave list` shows the extension
-- [ ] Run weave and verify `webfetch` appears in tool list
-- [ ] Test fetching various URLs (docs, blog, raw HTML)
-- [ ] Verify each format (text, markdown, html) works correctly
+- [x] Install extension locally: `weave install /path/to/webfetch` (already at ~/.weave/extensions/webfetch)
+- [x] Verify `weave list` shows the extension
+- [x] Run weave and verify `webfetch` appears in tool list
+- [x] Test fetching various URLs (docs, blog, raw HTML)
+- [x] Verify each format (text, markdown, html) works correctly
 
 ## Technical Details
 
