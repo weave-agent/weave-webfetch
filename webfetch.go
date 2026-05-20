@@ -283,6 +283,10 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 		return "", fmt.Errorf("read body: %w", err)
 	}
 
+	if len(body) == 0 {
+		return "", nil
+	}
+
 	truncated := len(body) > t.maxSize
 	if truncated {
 		body = body[:t.maxSize]
@@ -314,17 +318,40 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 	}
 
 	if truncated {
-		notice := fmt.Sprintf("\n\n[Raw response truncated to %d bytes before extraction]", t.maxSize)
-		if len(notice) < t.maxSize {
-			if len(extracted)+len(notice) > t.maxSize {
-				extracted = extracted[:max(0, t.maxSize-len(notice))]
-			}
-
-			extracted += notice
-		}
+		return appendTruncationNotice(extracted, t.maxSize), nil
 	}
 
 	return extracted, nil
+}
+
+func appendTruncationNotice(extracted string, maxSize int) string {
+	notice := fmt.Sprintf("\n\n[Raw response truncated to %d bytes before extraction]", maxSize)
+	minNotice := "\n\n[...]"
+
+	chosenNotice := notice
+	if len(extracted)+len(notice) > maxSize {
+		if len(minNotice) < maxSize {
+			chosenNotice = minNotice
+		} else {
+			chosenNotice = ""
+		}
+	}
+
+	if len(extracted)+len(chosenNotice) > maxSize {
+		extracted = extracted[:max(0, maxSize-len(chosenNotice))]
+	}
+
+	// Strip incomplete trailing bytes after slicing extracted content.
+	for i := 0; i < utf8.UTFMax-1 && extracted != ""; i++ {
+		r, _ := utf8.DecodeLastRuneInString(extracted)
+		if r != utf8.RuneError {
+			break
+		}
+
+		extracted = extracted[:len(extracted)-1]
+	}
+
+	return extracted + chosenNotice
 }
 
 func (t *webfetchTool) extractContent(htmlContent, format string) (string, error) {

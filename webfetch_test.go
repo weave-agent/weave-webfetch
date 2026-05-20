@@ -206,7 +206,7 @@ func TestFetchURL_Truncation(t *testing.T) {
 	tool := newTestTool(100)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 100 bytes before extraction]")
+	assert.Contains(t, result, "[...]")
 }
 
 func TestExtractTextFromHTML(t *testing.T) {
@@ -503,7 +503,7 @@ func TestFetchURL_SizeLimit(t *testing.T) {
 	tool := newTestTool(100)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 100 bytes before extraction]")
+	assert.Contains(t, result, "[...]")
 }
 
 func TestFetchURL_ExactSizeLimit(t *testing.T) {
@@ -579,7 +579,7 @@ func TestFetchURL_UTF8Truncation(t *testing.T) {
 	tool := newTestTool(100)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 100 bytes before extraction]")
+	assert.Contains(t, result, "[...]")
 	// The result should be valid UTF-8 (no split multi-byte characters)
 	assert.True(t, utf8.ValidString(result), "truncated result must be valid UTF-8")
 }
@@ -600,7 +600,7 @@ func TestFetchURL_TruncationNoticeWithinMaxSize(t *testing.T) {
 	tool := newTestTool(maxSize)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to")
+	assert.Contains(t, result, "[...]")
 	assert.LessOrEqual(t, len(result), maxSize, "final output must not exceed maxSize")
 }
 
@@ -768,20 +768,27 @@ func TestInit_GetTool_NegativeAndOversizedValues(t *testing.T) {
 	assert.Equal(t, "webfetch", tool.Name())
 }
 
-func TestExecute_Success(t *testing.T) {
+func TestFetchURL_MarkdownSuccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html><body><p>hello</p></body></html>"))
+	}))
+	defer server.Close()
+
 	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{"url": "https://example.com"})
+	result, err := tool.fetchURL(context.Background(), server.URL, "markdown")
 	require.NoError(t, err)
-	// Execution with a valid URL returns a result; actual fetch is tested via fetchURL.
-	// The result may be an error if the network request fails, which is expected.
-	assert.NotNil(t, result)
+	assert.Contains(t, result, "hello")
 }
 
 func TestExecute_EmptyFormat(t *testing.T) {
 	tool := newTestTool(10000)
-	result, err := tool.Execute(context.Background(), map[string]any{"url": "https://example.com", "format": ""})
+	// Empty format defaults to markdown and is accepted; verify by using
+	// a blocked URL so the error comes from URL validation, not format validation.
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "http://127.0.0.1", "format": ""})
 	require.NoError(t, err)
-	assert.NotNil(t, result)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "localhost or loopback")
 }
 
 func TestExecute_NonStringFormat(t *testing.T) {
