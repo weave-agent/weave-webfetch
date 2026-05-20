@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,6 +29,7 @@ const (
 
 	defaultTimeout = 30
 	defaultMaxSize = 100000
+	maxMaxSize     = 10 * 1024 * 1024 // 10MB
 )
 
 // FetchConfig holds per-tool settings for the webfetch tool.
@@ -55,10 +57,45 @@ func init() {
 			maxSize = defaultMaxSize
 		}
 
+		if maxSize > maxMaxSize {
+			maxSize = maxMaxSize
+		}
+
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.MaxIdleConns = 100
 		transport.MaxIdleConnsPerHost = 10
 		transport.IdleConnTimeout = 90 * time.Second
+
+		dialer := &net.Dialer{}
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				host = addr
+			}
+
+			// If the address is already an IP, check it directly.
+			if ip := net.ParseIP(host); ip != nil {
+				if isBlockedIP(ip) {
+					return nil, fmt.Errorf("blocked IP address: %s", ip)
+				}
+
+				return dialer.DialContext(ctx, network, addr)
+			}
+
+			// For hostnames, resolve and check all IPs to prevent DNS rebinding.
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, fmt.Errorf("resolve host: %w", err)
+			}
+
+			for _, ip := range ips {
+				if isBlockedIP(ip.IP) {
+					return nil, fmt.Errorf("blocked IP address: %s", ip.IP)
+				}
+			}
+
+			return dialer.DialContext(ctx, network, addr)
+		}
 
 		return &webfetchTool{
 			maxSize: maxSize,
@@ -68,6 +105,10 @@ func init() {
 				CheckRedirect: func(req *http.Request, via []*http.Request) error {
 					if len(via) >= 5 {
 						return errors.New("too many redirects")
+					}
+
+					if err := validateURL(req.URL.String()); err != nil {
+						return fmt.Errorf("redirect target invalid: %w", err)
 					}
 
 					return nil
@@ -133,6 +174,10 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 	return sdk.ToolResult{Content: content, IsError: false}, nil
 }
 
+func isBlockedIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+}
+
 func validateURL(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -162,9 +207,15 @@ func validateURL(rawURL string) error {
 
 	// Block private, loopback, and link-local IP addresses.
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		if isBlockedIP(ip) {
 			return errors.New("url must not point to private or internal IP addresses")
 		}
+	}
+
+	// Only allow standard HTTP/HTTPS ports (or default).
+	port := u.Port()
+	if port != "" && port != "80" && port != "443" {
+		return errors.New("url must use standard port (80 or 443)")
 	}
 
 	return nil
@@ -177,6 +228,7 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 	}
 
 	req.Header.Set("User-Agent", "weave/1.0")
+	req.Header.Set("Accept", "text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.8")
 
 	resp, err := t.httpClient.Do(req)
 	if err != nil {
@@ -248,8 +300,8 @@ func extractTextFromHTML(htmlContent string) (string, error) {
 		return "", fmt.Errorf("parse html: %w", err)
 	}
 
-	// Remove non-visible elements.
-	doc.Find("script, style").Remove()
+	// Remove non-visible and non-content elements.
+	doc.Find("script, style, noscript, iframe, canvas, svg, head, meta, link, base").Remove()
 
 	text := doc.Find("body").Text()
 	fields := strings.Fields(text)
@@ -283,8 +335,18 @@ func extractBodyHTML(htmlContent string) (string, error) {
 func isAllowedContentType(contentType string) bool {
 	contentType = strings.ToLower(contentType)
 
-	// Allow all text/* types and XHTML. Empty content-type is also allowed
-	// since many servers do not set it correctly.
-	return strings.HasPrefix(contentType, "text/") ||
-		strings.Contains(contentType, "application/xhtml")
+	// Empty content-type is allowed since many servers do not set it correctly.
+	if contentType == "" {
+		return true
+	}
+
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		// Fallback: allow common HTML-related prefixes when parsing fails.
+		return strings.HasPrefix(contentType, "text/html") ||
+			strings.HasPrefix(contentType, "application/xhtml")
+	}
+
+	return mediaType == "text/html" ||
+		mediaType == "application/xhtml+xml"
 }

@@ -3,6 +3,7 @@ package webfetch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,10 @@ func newTestTool(maxSize int) *webfetchTool {
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 5 {
 					return errors.New("too many redirects")
+				}
+
+				if err := validateURL(req.URL.String()); err != nil {
+					return fmt.Errorf("redirect target invalid: %w", err)
 				}
 
 				return nil
@@ -104,6 +109,14 @@ func TestWebfetchTool_Execute_URLWithCredentials(t *testing.T) {
 	assert.Contains(t, result.Content, "credentials")
 }
 
+func TestWebfetchTool_Execute_NonStandardPort(t *testing.T) {
+	tool := newTestTool(1000)
+	result, err := tool.Execute(context.Background(), map[string]any{"url": "http://example.com:22/path"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Contains(t, result.Content, "standard port")
+}
+
 func TestWebfetchTool_Execute_NonStringURL(t *testing.T) {
 	tool := newTestTool(1000)
 	result, err := tool.Execute(context.Background(), map[string]any{"url": 123})
@@ -168,6 +181,7 @@ func TestFetchURL_StatusNotOK(t *testing.T) {
 
 func TestFetchURL_NonUTF8(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte{0x80, 0x81, 0x82})
 	}))
@@ -479,6 +493,7 @@ func TestFetchURL_SizeLimit(t *testing.T) {
 	largeContent := strings.Repeat("x", 200)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(largeContent))
 	}))
@@ -494,6 +509,7 @@ func TestFetchURL_ExactSizeLimit(t *testing.T) {
 	content := strings.Repeat("x", 100)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(content))
 	}))
@@ -552,13 +568,39 @@ func TestFetchURL_UnsupportedContentType(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported content type")
 }
 
+func TestFetchURL_InvalidRedirectTarget(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "ftp://evil.com", http.StatusFound)
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	_, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "redirect target invalid")
+}
+
 func TestFetchURL_TooManyRedirects(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, r.URL.Path, http.StatusFound) // #nosec G710 — test server redirect loop
 	}))
 	defer server.Close()
 
-	tool := newTestTool(1000)
+	// Use a tool with count-only redirect checking to test the redirect limit.
+	tool := &webfetchTool{
+		maxSize: 1000,
+		httpClient: &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("too many redirects")
+				}
+
+				return nil
+			},
+		},
+		converter: md.NewConverter("", true, nil),
+	}
 	_, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "too many redirects")
