@@ -880,8 +880,8 @@ func TestIsAllowedContentType_EdgeCases(t *testing.T) {
 		allowed bool
 	}{
 		{"empty", "", true},
-		{"malformed html prefix", "text/html///", true},
-		{"malformed xhtml prefix", "application/xhtml///", true},
+		{"malformed html prefix", "text/html///", false},
+		{"malformed xhtml prefix", "application/xhtml///", false},
 		{"text plain", "text/plain", false},
 		{"application json", "application/json", false},
 		{"text html with charset", "text/html; charset=utf-8", true},
@@ -919,6 +919,27 @@ func TestIsBlockedIP_PublicIPv6(t *testing.T) {
 	ip := net.ParseIP("2001:4860:4860::8888")
 	require.NotNil(t, ip)
 	assert.False(t, isBlockedIP(ip))
+}
+
+func TestIsBlockedIP_IPv4MappedIPv6(t *testing.T) {
+	tests := []struct {
+		name    string
+		ip      string
+		blocked bool
+	}{
+		{"IPv4-mapped loopback", "::ffff:127.0.0.1", true},
+		{"IPv4-mapped private", "::ffff:192.168.1.1", true},
+		{"IPv4-mapped CGNAT", "::ffff:100.64.0.1", true},
+		{"IPv4-mapped public", "::ffff:8.8.8.8", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ip := net.ParseIP(tt.ip)
+			require.NotNil(t, ip)
+			assert.Equal(t, tt.blocked, isBlockedIP(ip))
+		})
+	}
 }
 
 func TestInit_DialContext_BlockedIP(t *testing.T) {

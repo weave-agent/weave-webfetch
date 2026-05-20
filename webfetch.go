@@ -374,7 +374,7 @@ func extractTextFromHTML(htmlContent string) (string, error) {
 	}
 
 	// Remove non-visible and non-content elements.
-	doc.Find("script, style, noscript, iframe, canvas, svg, head, meta, link, base, plaintext").Remove()
+	doc.Find("script, style, noscript, iframe, canvas, svg, head, meta, link, base, plaintext, template, audio, video, embed, object, datalist").Remove()
 
 	text := doc.Find("body").Text()
 	fields := strings.Fields(text)
@@ -415,9 +415,9 @@ func isAllowedContentType(contentType string) bool {
 
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		// Fallback: allow common HTML-related prefixes when parsing fails.
-		return strings.HasPrefix(contentType, "text/html") ||
-			strings.HasPrefix(contentType, "application/xhtml")
+		// Fallback: allow common HTML content types when parsing fails.
+		return contentType == "text/html" || strings.HasPrefix(contentType, "text/html;") ||
+			contentType == "application/xhtml+xml" || strings.HasPrefix(contentType, "application/xhtml+xml;")
 	}
 
 	return mediaType == "text/html" ||
