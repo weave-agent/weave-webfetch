@@ -68,15 +68,16 @@ func init() {
 
 		dialer := &net.Dialer{}
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(addr)
+			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				host = addr
+				port = ""
 			}
 
 			// If the address is already an IP, check it directly.
 			if ip := net.ParseIP(host); ip != nil {
 				if isBlockedIP(ip) {
-					return nil, fmt.Errorf("blocked IP address: %s", ip)
+					return nil, errors.New("blocked IP address")
 				}
 
 				return dialer.DialContext(ctx, network, addr)
@@ -90,11 +91,18 @@ func init() {
 
 			for _, ip := range ips {
 				if isBlockedIP(ip.IP) {
-					return nil, fmt.Errorf("blocked IP address: %s", ip.IP)
+					return nil, errors.New("blocked IP address")
 				}
 			}
 
-			return dialer.DialContext(ctx, network, addr)
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no IPs found for host: %s", host)
+			}
+
+			// Dial to the first validated IP directly to prevent TOCTOU DNS rebinding.
+			validatedAddr := net.JoinHostPort(ips[0].IP.String(), port)
+
+			return dialer.DialContext(ctx, network, validatedAddr)
 		}
 
 		return &webfetchTool{
@@ -175,7 +183,16 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 }
 
 func isBlockedIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+
+	// Block CGNAT range (100.64.0.0/10) — not covered by IsPrivate().
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+	}
+
+	return false
 }
 
 func validateURL(rawURL string) error {
@@ -301,7 +318,7 @@ func extractTextFromHTML(htmlContent string) (string, error) {
 	}
 
 	// Remove non-visible and non-content elements.
-	doc.Find("script, style, noscript, iframe, canvas, svg, head, meta, link, base").Remove()
+	doc.Find("script, style, noscript, iframe, canvas, svg, head, meta, link, base, plaintext").Remove()
 
 	text := doc.Find("body").Text()
 	fields := strings.Fields(text)
