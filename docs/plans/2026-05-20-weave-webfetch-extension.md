@@ -116,7 +116,7 @@ Add a `webfetch` tool to weave that fetches content from URLs and returns clean 
 
 ### Processing flow
 
-1. Validate `url` and `format` via `sdk.Validate`
+1. Validate `url` and `format` manually in `Execute()` — check URL is non-empty and starts with `http://` or `https://`, validate format is one of `text`, `markdown`, `html`
 2. Create HTTP GET request with context timeout
 3. Execute request, check status 200
 4. Read body with limit reader
@@ -144,15 +144,15 @@ client := &http.Client{
 ### Size handling
 
 ```go
-const defaultMaxSize = 100 * 1024 // 100KB
+const defaultMaxSize = 100000
 
-body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxSize)))
+body, err := io.ReadAll(io.LimitReader(resp.Body, int64(t.maxSize)+1))
 if err != nil { ... }
 
 content := string(body)
-if len(content) >= maxSize {
-    content = content[:maxSize]
-    content += fmt.Sprintf("\n\n[Content truncated to %d bytes]", maxSize)
+if len(content) > t.maxSize {
+    content = content[:t.maxSize]
+    content += fmt.Sprintf("\n\n[Content truncated to %d bytes]", t.maxSize)
 }
 ```
 

@@ -37,6 +37,8 @@ webfetch(url="https://example.com/article", format="markdown")
 - **markdown**: Converts the full HTML page to markdown.
 - **html**: Extracts the `<body>` HTML and wraps it in a minimal HTML document.
 
+> **Note on non-HTML content:** The tool is optimized for HTML pages. Fetching non-HTML content (plain text, JSON, XML) may produce unexpected results in `text` and `markdown` formats. Use `html` format for raw content.
+
 ### Configuration
 
 The tool can be configured via `weave.yaml`:
@@ -52,3 +54,5 @@ Or via environment variables:
 
 - `WEBFETCH_TIMEOUT` — request timeout in seconds (default: 30)
 - `WEBFETCH_MAX_SIZE` — maximum content size in bytes (default: 100000)
+
+> `max_size` limits the raw response body before content extraction. If the raw HTML exceeds this limit, it is truncated before parsing, which may result in incomplete extracted output.

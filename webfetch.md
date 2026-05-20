@@ -15,6 +15,8 @@ Fetch content from a URL and return it as clean text, markdown, or HTML. No API 
 - **markdown** — Converts the full HTML page to markdown using `html-to-markdown`.
 - **html** — Extracts the HTML content of the `<body>` tag and wraps it in a minimal `<html><body>...</body></html>` document.
 
+> **Note on non-HTML content:** The tool is optimized for HTML pages. Fetching non-HTML content (plain text, JSON, XML) may produce unexpected results in `text` and `markdown` formats. Use `html` format for raw content.
+
 ## Examples
 
 Fetch a page as markdown (default):
@@ -50,7 +52,7 @@ The tool accepts the following configuration values:
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
 | `timeout` | int | 30 | HTTP request timeout in seconds. |
-| `max_size` | int | 100000 | Maximum content size in bytes. Content exceeding this limit is truncated with a notice appended. |
+| `max_size` | int | 100000 | Maximum content size in bytes. Content exceeding this limit is truncated with a notice appended. Truncation happens on the raw response before content extraction. |
 
 Configuration can be provided via:
 - Weave settings file (`tools.webfetch.timeout`)

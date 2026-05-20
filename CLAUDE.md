@@ -14,7 +14,7 @@ This is a weave tool extension. It follows the standard pattern:
 
 1. Define a config struct with JSON tags and defaults.
 2. Implement the `sdk.Tool` interface (`Name`, `Definition`, `Execute`).
-3. Register in `init()` via `sdk.RegisterTool[Config]()`.
+3. Register in `init()` via `sdk.RegisterTool(name, factory)`. The factory receives `sdk.Config`, `sdk.PreferenceReader`, and the typed `FetchConfig`.
 
 The weave launcher auto-discovers the tool via package import.
 
