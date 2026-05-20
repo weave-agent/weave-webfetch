@@ -536,8 +536,12 @@ func TestFetchURL_Non200Status(t *testing.T) {
 }
 
 func TestFetchURL_UTF8Truncation(t *testing.T) {
-	// Multi-byte UTF-8 characters: each "é" is 2 bytes, each "中" is 3 bytes
-	// Create content where truncation would split a multi-byte character
+	// Multi-byte UTF-8 characters: each "é" is 2 bytes (0xC3 0xA9).
+	// Create content where truncation splits a multi-byte character.
+	// Content = 48*a + é + 100*b = 150 bytes total.
+	// maxSize=49: LimitReader reads 50 bytes, truncated to 49.
+	// Bytes 0-47 are "a", byte 48 is 0xC3 (first byte of é), byte 49 would be 0xA9.
+	// The truncation splits the 2-byte é, leaving an invalid trailing 0xC3.
 	content := strings.Repeat("a", 48) + "é" + strings.Repeat("b", 100)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -547,10 +551,10 @@ func TestFetchURL_UTF8Truncation(t *testing.T) {
 	}))
 	defer server.Close()
 
-	tool := newTestTool(50)
+	tool := newTestTool(49)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Raw response truncated to 50 bytes before extraction]")
+	assert.Contains(t, result, "[Raw response truncated to 49 bytes before extraction]")
 	// The result should be valid UTF-8 (no split multi-byte characters)
 	assert.True(t, utf8.ValidString(result), "truncated result must be valid UTF-8")
 }

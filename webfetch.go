@@ -62,6 +62,7 @@ func init() {
 		}
 
 		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil // Disable proxies to prevent SSRF via proxy-side DNS resolution.
 		transport.MaxIdleConns = 100
 		transport.MaxIdleConnsPerHost = 10
 		transport.IdleConnTimeout = 90 * time.Second
@@ -251,10 +252,7 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 	if err != nil {
 		return "", fmt.Errorf("fetch url: %w", err)
 	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-	}()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
@@ -270,20 +268,29 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 		return "", fmt.Errorf("read body: %w", err)
 	}
 
-	if !utf8.Valid(body) {
-		return "", errors.New("response body is not valid UTF-8")
+	truncated := len(body) > t.maxSize
+	if truncated {
+		body = body[:t.maxSize]
 	}
 
 	content := string(body)
 
-	truncated := len(content) > t.maxSize
 	if truncated {
-		content = content[:t.maxSize]
+		// LimitReader may have cut a multi-byte rune at the boundary.
+		// Strip only incomplete trailing bytes, not invalid bytes elsewhere.
+		// A valid UTF-8 sequence is at most 4 bytes, so strip at most 3.
+		for i := 0; i < utf8.UTFMax-1 && content != ""; i++ {
+			r, _ := utf8.DecodeLastRuneInString(content)
+			if r != utf8.RuneError {
+				break
+			}
 
-		// Truncate to last valid UTF-8 rune boundary to avoid splitting multi-byte characters.
-		for content != "" && !utf8.ValidString(content) {
 			content = content[:len(content)-1]
 		}
+	}
+
+	if !utf8.ValidString(content) {
+		return "", errors.New("response body is not valid UTF-8")
 	}
 
 	extracted, err := t.extractContent(content, format)
