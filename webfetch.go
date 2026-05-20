@@ -41,7 +41,6 @@ type FetchConfig struct {
 type webfetchTool struct {
 	maxSize    int
 	httpClient *http.Client
-	converter  *md.Converter
 }
 
 //nolint:gochecknoinits // SDK pattern requires init() for tool registration.
@@ -95,18 +94,28 @@ func init() {
 				return nil, fmt.Errorf("resolve host: %w", err)
 			}
 
-			for _, ip := range ips {
-				if isBlockedIP(ip.IP) {
-					return nil, errors.New("blocked IP address")
-				}
-			}
-
 			if len(ips) == 0 {
 				return nil, fmt.Errorf("no IPs found for host: %s", host)
 			}
 
-			// Dial to the first validated IP directly to prevent TOCTOU DNS rebinding.
-			validatedAddr := net.JoinHostPort(ips[0].IP.String(), port)
+			// Find the first non-blocked IP. A hostname may resolve to both public
+			// and private IPs; we use the first public one to avoid false positives
+			// while still preventing SSRF.
+			var validIP net.IPAddr
+
+			for _, ip := range ips {
+				if !isBlockedIP(ip.IP) {
+					validIP = ip
+					break
+				}
+			}
+
+			if validIP.IP == nil {
+				return nil, errors.New("blocked IP address")
+			}
+
+			// Dial to the validated IP directly to prevent TOCTOU DNS rebinding.
+			validatedAddr := net.JoinHostPort(validIP.IP.String(), port)
 
 			return dialer.DialContext(ctx, network, validatedAddr)
 		}
@@ -128,7 +137,6 @@ func init() {
 					return nil
 				},
 			},
-			converter: md.NewConverter("", true, nil),
 		}, nil
 	})
 }
@@ -308,11 +316,9 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 		}
 	}
 
-	if !utf8.ValidString(content) {
-		return "", errors.New("response body is not valid UTF-8")
-	}
+	content = strings.ToValidUTF8(content, "�")
 
-	extracted, err := t.extractContent(content, format)
+	extracted, err := t.extractContent(content, format, rawURL)
 	if err != nil {
 		return "", fmt.Errorf("extract content: %w", err)
 	}
@@ -354,12 +360,12 @@ func appendTruncationNotice(extracted string, maxSize int) string {
 	return extracted + chosenNotice
 }
 
-func (t *webfetchTool) extractContent(htmlContent, format string) (string, error) {
+func (t *webfetchTool) extractContent(htmlContent, format, baseURL string) (string, error) {
 	switch format {
 	case formatText:
 		return extractTextFromHTML(htmlContent)
 	case formatMarkdown:
-		return t.convertHTMLToMarkdown(htmlContent)
+		return convertHTMLToMarkdown(htmlContent, baseURL)
 	case formatHTML:
 		return extractBodyHTML(htmlContent)
 	default:
@@ -382,8 +388,10 @@ func extractTextFromHTML(htmlContent string) (string, error) {
 	return strings.Join(fields, " "), nil
 }
 
-func (t *webfetchTool) convertHTMLToMarkdown(htmlContent string) (string, error) {
-	markdown, err := t.converter.ConvertString(htmlContent)
+func convertHTMLToMarkdown(htmlContent, baseURL string) (string, error) {
+	converter := md.NewConverter(baseURL, true, nil)
+
+	markdown, err := converter.ConvertString(htmlContent)
 	if err != nil {
 		return "", fmt.Errorf("convert to markdown: %w", err)
 	}

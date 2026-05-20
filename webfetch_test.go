@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	md "github.com/JohannesKaufmann/html-to-markdown"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/weave-agent/weave/sdk"
@@ -36,7 +35,6 @@ func newTestTool(maxSize int) *webfetchTool {
 				return nil
 			},
 		},
-		converter: md.NewConverter("", true, nil),
 	}
 }
 
@@ -189,9 +187,10 @@ func TestFetchURL_NonUTF8(t *testing.T) {
 	defer server.Close()
 
 	tool := newTestTool(10000)
-	_, err := tool.fetchURL(context.Background(), server.URL, "text")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not valid UTF-8")
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	// Invalid UTF-8 sequences are replaced with the replacement character.
+	assert.Contains(t, result, "�")
 }
 
 func TestFetchURL_Truncation(t *testing.T) {
@@ -294,8 +293,6 @@ func TestExtractTextFromHTML_ComplexStructure(t *testing.T) {
 }
 
 func TestConvertHTMLToMarkdown(t *testing.T) {
-	tool := newTestTool(1000)
-
 	tests := []struct {
 		name        string
 		html        string
@@ -360,7 +357,7 @@ func TestConvertHTMLToMarkdown(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tool.convertHTMLToMarkdown(tt.html)
+			got, err := convertHTMLToMarkdown(tt.html, "")
 			require.NoError(t, err)
 
 			for _, want := range tt.mustContain {
@@ -372,7 +369,7 @@ func TestConvertHTMLToMarkdown(t *testing.T) {
 
 func TestExtractContent_UnsupportedFormat(t *testing.T) {
 	tool := newTestTool(1000)
-	_, err := tool.extractContent("<p>test</p>", "xml")
+	_, err := tool.extractContent("<p>test</p>", "xml", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported format")
 }
@@ -444,7 +441,6 @@ func TestFetchURL_ReadBodyError(t *testing.T) {
 		httpClient: &http.Client{
 			Transport: &errorRoundTripper{body: errorBody},
 		},
-		converter: md.NewConverter("", true, nil),
 	}
 
 	_, err := tool.fetchURL(context.Background(), "http://example.com", "text")
@@ -478,8 +474,8 @@ func (e *errorRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-func TestFetchURL_ContextTimeout(t *testing.T) {
-	// Use an already-canceled context to guarantee a timeout error.
+func TestFetchURL_ContextCancelled(t *testing.T) {
+	// Use an already-canceled context to guarantee a cancellation error.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -649,7 +645,6 @@ func TestFetchURL_TooManyRedirects(t *testing.T) {
 				return nil
 			},
 		},
-		converter: md.NewConverter("", true, nil),
 	}
 	_, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.Error(t, err)
@@ -905,14 +900,6 @@ func TestExtractTextFromHTML_Plaintext(t *testing.T) {
 	assert.NotContains(t, got, "secret content")
 	// After removing <plaintext>, the remaining body has no visible text.
 	assert.Empty(t, got)
-}
-
-func TestExtractBodyHTML_Error(t *testing.T) {
-	// goquery's Html() can error on deeply nested or malformed DOM structures.
-	// This test covers the error path even if we can't easily trigger it.
-	// The function should propagate errors from Html().
-	_, err := extractBodyHTML("")
-	require.NoError(t, err)
 }
 
 func TestIsBlockedIP_PublicIPv6(t *testing.T) {

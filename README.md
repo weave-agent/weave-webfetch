@@ -37,7 +37,7 @@ webfetch(url="https://example.com/article", format="markdown")
 - **markdown**: Converts the full HTML page to markdown.
 - **html**: Extracts the `<body>` HTML and wraps it in a minimal HTML document.
 
-> **Note on non-HTML content:** The tool is optimized for HTML pages. Fetching non-HTML content (plain text, JSON, XML) may produce unexpected results in `text` and `markdown` formats. Use `html` format for raw content.
+> **Note on content types:** The tool only accepts HTML and XHTML content types (`text/html`, `application/xhtml+xml`). Other content types (JSON, XML, plain text) are rejected.
 
 ### Configuration
 

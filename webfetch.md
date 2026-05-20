@@ -15,7 +15,7 @@ Fetch content from a URL and return it as clean text, markdown, or HTML. No API 
 - **markdown** — Converts the full HTML page to markdown using `html-to-markdown`.
 - **html** — Extracts the HTML content of the `<body>` tag and wraps it in a minimal `<html><body>...</body></html>` document.
 
-> **Note on non-HTML content:** The tool is optimized for HTML pages. Fetching non-HTML content (plain text, JSON, XML) may produce unexpected results in `text` and `markdown` formats. Use `html` format for raw content.
+> **Note on content types:** The tool only accepts HTML and XHTML content types (`text/html`, `application/xhtml+xml`). Other content types (JSON, XML, plain text) are rejected.
 
 ## Examples
 
@@ -67,7 +67,7 @@ The tool returns an error result (`isError: true`) for:
 - Invalid format value
 - HTTP non-2xx status codes
 - Network timeouts
-- Non-UTF-8 response content
+- Unsupported content types (non-HTML)
 
 ## Notes
 
