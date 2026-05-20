@@ -50,11 +50,11 @@ Add a `webfetch` tool to weave that fetches content from URLs and returns clean 
 
 ### Task 1: Bootstrap extension module
 
-- [ ] Create `go.mod` with module `github.com/weave-agent/weave-webfetch`
-- [ ] Create `README.md` with tool description and install instructions
-- [ ] Create `CLAUDE.md` with extension-specific guidance
-- [ ] Add dependencies: `go get github.com/PuerkitoBio/goquery github.com/JohannesKaufmann/html-to-markdown`
-- [ ] Verify module builds: `go build ./...`
+- [x] Create `go.mod` with module `github.com/weave-agent/weave-webfetch`
+- [x] Create `README.md` with tool description and install instructions
+- [x] Create `CLAUDE.md` with extension-specific guidance
+- [x] Add dependencies: `go get github.com/PuerkitoBio/goquery github.com/JohannesKaufmann/html-to-markdown`
+- [x] Verify module builds: `go build ./...`
 
 ### Task 2: Implement webfetch tool core
 
