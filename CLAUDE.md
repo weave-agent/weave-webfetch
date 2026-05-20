@@ -6,7 +6,7 @@ Guidance for Claude Code when working on this extension.
 
 - **Module path**: `github.com/weave-agent/weave-webfetch`
 - **Go version**: 1.26.2
-- **Depends on**: `github.com/weave-agent/weave` (local replace)
+- **Depends on**: `github.com/weave-agent/weave` v0.0.4
 
 ## Extension pattern
 

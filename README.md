@@ -52,7 +52,7 @@ tools:
 
 Or via environment variables:
 
-- `WEBFETCH_TIMEOUT` — request timeout in seconds (default: 30)
-- `WEBFETCH_MAX_SIZE` — maximum content size in bytes (default: 100000)
+- `WEAVE_WEBFETCH_TIMEOUT` — request timeout in seconds (default: 30)
+- `WEAVE_WEBFETCH_MAX_SIZE` — maximum content size in bytes (default: 100000)
 
 > `max_size` limits the raw response body before content extraction. If the raw HTML exceeds this limit, it is truncated before parsing, which may result in incomplete extracted output.

@@ -56,7 +56,7 @@ The tool accepts the following configuration values:
 
 Configuration can be provided via:
 - Weave settings file (`tools.webfetch.timeout`)
-- Environment variables (`WEBFETCH_TIMEOUT`, `WEBFETCH_MAX_SIZE`)
+- Environment variables (`WEAVE_WEBFETCH_TIMEOUT`, `WEAVE_WEBFETCH_MAX_SIZE`)
 - CLI flags
 
 ## Error handling

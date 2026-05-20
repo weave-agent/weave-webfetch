@@ -63,6 +63,13 @@ func init() {
 			httpClient: &http.Client{
 				Timeout:   time.Duration(timeout) * time.Second,
 				Transport: transport,
+				CheckRedirect: func(req *http.Request, via []*http.Request) error {
+					if len(via) >= 5 {
+						return errors.New("too many redirects")
+					}
+
+					return nil
+				},
 			},
 			converter: md.NewConverter("", true, nil),
 		}, nil
@@ -136,10 +143,18 @@ func (t *webfetchTool) fetchURL(ctx context.Context, url, format string) (string
 	if err != nil {
 		return "", fmt.Errorf("fetch url: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+
+	contentType := resp.Header.Get("Content-Type")
+	if contentType != "" && !isAllowedContentType(contentType) {
+		return "", fmt.Errorf("unsupported content type: %s", contentType)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(t.maxSize)+1))
@@ -156,6 +171,11 @@ func (t *webfetchTool) fetchURL(ctx context.Context, url, format string) (string
 	truncated := len(content) > t.maxSize
 	if truncated {
 		content = content[:t.maxSize]
+
+		// Truncate to last valid UTF-8 rune boundary to avoid splitting multi-byte characters.
+		for content != "" && !utf8.ValidString(content) {
+			content = content[:len(content)-1]
+		}
 	}
 
 	extracted, err := t.extractContent(content, format)
@@ -164,7 +184,7 @@ func (t *webfetchTool) fetchURL(ctx context.Context, url, format string) (string
 	}
 
 	if truncated {
-		extracted += fmt.Sprintf("\n\n[Content truncated to %d bytes]", t.maxSize)
+		extracted += fmt.Sprintf("\n\n[Raw response truncated to %d bytes before extraction]", t.maxSize)
 	}
 
 	return extracted, nil
@@ -219,4 +239,13 @@ func extractBodyHTML(htmlContent string) (string, error) {
 	}
 
 	return "<html><body>" + bodyHTML + "</body></html>", nil
+}
+
+func isAllowedContentType(contentType string) bool {
+	contentType = strings.ToLower(contentType)
+
+	// Allow all text/* types and XHTML. Empty content-type is also allowed
+	// since many servers do not set it correctly.
+	return strings.HasPrefix(contentType, "text/") ||
+		strings.Contains(contentType, "application/xhtml")
 }

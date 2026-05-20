@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	md "github.com/JohannesKaufmann/html-to-markdown"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +22,13 @@ func newTestTool(maxSize int) *webfetchTool {
 		maxSize: maxSize,
 		httpClient: &http.Client{
 			Timeout: 5 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("too many redirects")
+				}
+
+				return nil
+			},
 		},
 		converter: md.NewConverter("", true, nil),
 	}
@@ -190,7 +198,7 @@ func TestWebfetchTool_Execute_Truncation(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, result.IsError)
-	assert.Contains(t, result.Content, "[Content truncated to 50 bytes]")
+	assert.Contains(t, result.Content, "[Raw response truncated to 50 bytes before extraction]")
 }
 
 func TestExtractTextFromHTML(t *testing.T) {
@@ -489,7 +497,7 @@ func TestFetchURL_SizeLimit(t *testing.T) {
 	tool := newTestTool(50)
 	result, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.NoError(t, err)
-	assert.Contains(t, result, "[Content truncated to 50 bytes]")
+	assert.Contains(t, result, "[Raw response truncated to 50 bytes before extraction]")
 }
 
 func TestFetchURL_ExactSizeLimit(t *testing.T) {
@@ -518,6 +526,52 @@ func TestFetchURL_Non200Status(t *testing.T) {
 	_, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
+}
+
+func TestFetchURL_UTF8Truncation(t *testing.T) {
+	// Multi-byte UTF-8 characters: each "é" is 2 bytes, each "中" is 3 bytes
+	// Create content where truncation would split a multi-byte character
+	content := strings.Repeat("a", 48) + "é" + strings.Repeat("b", 100)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(50)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Contains(t, result, "[Raw response truncated to 50 bytes before extraction]")
+	// The result should be valid UTF-8 (no split multi-byte characters)
+	assert.True(t, utf8.ValidString(result), "truncated result must be valid UTF-8")
+}
+
+func TestFetchURL_UnsupportedContentType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"key": "value"}`))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	_, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported content type")
+}
+
+func TestFetchURL_TooManyRedirects(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, r.URL.Path, http.StatusFound) // #nosec G710 — test server redirect loop
+	}))
+	defer server.Close()
+
+	tool := newTestTool(1000)
+	_, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too many redirects")
 }
 
 func TestExecute_Formats(t *testing.T) {
