@@ -81,13 +81,13 @@ Add a `webfetch` tool to weave that fetches content from URLs and returns clean 
 
 ### Task 3: Write tests for webfetch tool
 
-- [ ] Write tests for `extractTextFromHTML` with various HTML structures
-- [ ] Write tests for `convertHTMLToMarkdown` with complex HTML
-- [ ] Write tests for `extractBodyHTML` with valid/invalid HTML
-- [ ] Write tests for `fetchURL` with mocked HTTP client (200, 404, timeout, non-UTF-8)
-- [ ] Write tests for size limiting and truncation
-- [ ] Write tests for URL validation
-- [ ] Run tests: `go test ./...` — must pass
+- [x] Write tests for `extractTextFromHTML` with various HTML structures
+- [x] Write tests for `convertHTMLToMarkdown` with complex HTML
+- [x] Write tests for `extractBodyHTML` with valid/invalid HTML
+- [x] Write tests for `fetchURL` with mocked HTTP client (200, 404, timeout, non-UTF-8)
+- [x] Write tests for size limiting and truncation
+- [x] Write tests for URL validation
+- [x] Run tests: `go test ./...` — must pass
 
 ### Task 4: Polish and validate
 

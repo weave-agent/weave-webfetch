@@ -2,6 +2,8 @@ package webfetch
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -203,6 +205,31 @@ func TestExtractTextFromHTML_InvalidHTML(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+func TestExtractTextFromHTML_ComplexStructure(t *testing.T) {
+	html := `<html><head><title>Title</title></head><body>
+		<header>Header nav</header>
+		<main>
+			<article>
+				<h1>Article Title</h1>
+				<p>First paragraph.</p>
+				<p>Second paragraph with <a href="/x">link</a>.</p>
+				<ul><li>Item 1</li><li>Item 2</li></ul>
+			</article>
+			<aside>Sidebar content</aside>
+		</main>
+		<footer>Footer info</footer>
+	</body></html>`
+
+	got, err := extractTextFromHTML(html)
+	require.NoError(t, err)
+	assert.Contains(t, got, "Article Title")
+	assert.Contains(t, got, "First paragraph")
+	assert.Contains(t, got, "Item 1")
+	assert.Contains(t, got, "Item 2")
+	assert.Contains(t, got, "Sidebar content")
+	assert.Contains(t, got, "Footer info")
+}
+
 func TestConvertHTMLToMarkdown(t *testing.T) {
 	tool := newTestTool(1000)
 
@@ -226,6 +253,46 @@ func TestConvertHTMLToMarkdown(t *testing.T) {
 			html:     `<a href="https://example.com">link text</a>`,
 			expected: "link text",
 		},
+		{
+			name:     "unordered list",
+			html:     `<ul><li>First</li><li>Second</li></ul>`,
+			expected: "First",
+		},
+		{
+			name:     "ordered list",
+			html:     `<ol><li>One</li><li>Two</li></ol>`,
+			expected: "One",
+		},
+		{
+			name:     "blockquote",
+			html:     `<blockquote><p>A quote</p></blockquote>`,
+			expected: "A quote",
+		},
+		{
+			name:     "code block",
+			html:     `<pre><code>func main() {}</code></pre>`,
+			expected: "func main()",
+		},
+		{
+			name:     "image",
+			html:     `<img src="pic.png" alt="description">`,
+			expected: "description",
+		},
+		{
+			name:     "bold and italic",
+			html:     `<p><strong>Bold</strong> and <em>italic</em></p>`,
+			expected: "Bold",
+		},
+		{
+			name:     "table",
+			html:     `<table><tr><th>Name</th><th>Age</th></tr><tr><td>Alice</td><td>30</td></tr></table>`,
+			expected: "Alice",
+		},
+		{
+			name:     "nested structure",
+			html:     `<div><h2>Section</h2><p>Text with <a href="/x">link</a> and <code>code</code>.</p></div>`,
+			expected: "Section",
+		},
 	}
 
 	for _, tt := range tests {
@@ -235,6 +302,13 @@ func TestConvertHTMLToMarkdown(t *testing.T) {
 			assert.Contains(t, got, tt.expected)
 		})
 	}
+}
+
+func TestExtractContent_UnsupportedFormat(t *testing.T) {
+	tool := newTestTool(1000)
+	_, err := tool.extractContent("<p>test</p>", "xml")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported format")
 }
 
 func TestExtractBodyHTML(t *testing.T) {
@@ -274,6 +348,75 @@ func TestExtractBodyHTML_InvalidHTML(t *testing.T) {
 	got, err := extractBodyHTML(`<not-closed`)
 	require.NoError(t, err)
 	assert.Equal(t, "<html><body></body></html>", got)
+}
+
+func TestExtractBodyHTML_NoBodyTag(t *testing.T) {
+	got, err := extractBodyHTML(`<div>Content without body tag</div>`)
+	require.NoError(t, err)
+	assert.Contains(t, got, "Content without body tag")
+}
+
+func TestExtractBodyHTML_EmptyDocument(t *testing.T) {
+	got, err := extractBodyHTML("")
+	require.NoError(t, err)
+	assert.Equal(t, "<html><body></body></html>", got)
+}
+
+func TestFetchURL_RequestCreationError(t *testing.T) {
+	tool := newTestTool(1000)
+	// A URL with a null byte should fail request creation
+	_, err := tool.fetchURL(context.Background(), "http://example.com/\x00bad", "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "create request")
+}
+
+func TestFetchURL_ReadBodyError(t *testing.T) {
+	errorBody := &errorReader{err: errors.New("read failed")}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		// We can't easily make the server return a body that errors,
+		// so we test via a custom HTTP client with a RoundTripper instead.
+	}))
+	defer server.Close()
+
+	tool := &webfetchTool{
+		maxSize: 1000,
+		httpClient: &http.Client{
+			Transport: &errorRoundTripper{body: errorBody},
+		},
+		converter: md.NewConverter("", true, nil),
+	}
+
+	_, err := tool.fetchURL(context.Background(), "http://example.com", "text")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read body")
+}
+
+// errorReader is an io.ReadCloser that always returns an error.
+type errorReader struct {
+	err error
+}
+
+func (e *errorReader) Read(_ []byte) (int, error) {
+	return 0, e.err
+}
+
+func (e *errorReader) Close() error {
+	return nil
+}
+
+// errorRoundTripper is an http.RoundTripper that returns a response with a given body.
+type errorRoundTripper struct {
+	body io.ReadCloser
+}
+
+func (e *errorRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       e.body,
+		Header:     http.Header{"Content-Type": []string{"text/html"}},
+	}, nil
 }
 
 func TestFetchURL_ContextTimeout(t *testing.T) {
