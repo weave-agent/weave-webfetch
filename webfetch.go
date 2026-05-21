@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net"
@@ -269,7 +270,7 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 	}
 
 	req.Header.Set("User-Agent", "weave/1.0")
-	req.Header.Set("Accept", "text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.8")
+	req.Header.Set("Accept", "text/html, application/xhtml+xml, text/plain, text/markdown;q=0.9, */*;q=0.8")
 
 	resp, err := t.httpClient.Do(req)
 	if err != nil {
@@ -318,7 +319,7 @@ func (t *webfetchTool) fetchURL(ctx context.Context, rawURL, format string) (str
 
 	content = strings.ToValidUTF8(content, "�")
 
-	extracted, err := t.extractContent(content, format, rawURL)
+	extracted, err := extractResponseContent(content, format, rawURL, contentType)
 	if err != nil {
 		return "", fmt.Errorf("extract content: %w", err)
 	}
@@ -360,7 +361,26 @@ func appendTruncationNotice(extracted string, maxSize int) string {
 	return extracted + chosenNotice
 }
 
-func (t *webfetchTool) extractContent(htmlContent, format, baseURL string) (string, error) {
+func extractResponseContent(content, format, baseURL, contentType string) (string, error) {
+	if isPlainTextContentType(contentType) {
+		return extractPlainTextContent(content, format)
+	}
+
+	return extractContent(content, format, baseURL)
+}
+
+func extractPlainTextContent(content, format string) (string, error) {
+	switch format {
+	case formatText, formatMarkdown:
+		return content, nil
+	case formatHTML:
+		return "<html><body><pre>" + html.EscapeString(content) + "</pre></body></html>", nil
+	default:
+		return "", fmt.Errorf("unsupported format: %s", format)
+	}
+}
+
+func extractContent(htmlContent, format, baseURL string) (string, error) {
 	switch format {
 	case formatText:
 		return extractTextFromHTML(htmlContent)
@@ -414,20 +434,38 @@ func extractBodyHTML(htmlContent string) (string, error) {
 }
 
 func isAllowedContentType(contentType string) bool {
+	mediaType, ok := parseMediaType(contentType)
+	if !ok {
+		return false
+	}
+
+	return mediaType == "" || isHTMLContentType(mediaType) || isPlainTextMediaType(mediaType)
+}
+
+func isPlainTextContentType(contentType string) bool {
+	mediaType, ok := parseMediaType(contentType)
+	return ok && isPlainTextMediaType(mediaType)
+}
+
+func isHTMLContentType(mediaType string) bool {
+	return mediaType == "text/html" || mediaType == "application/xhtml+xml"
+}
+
+func isPlainTextMediaType(mediaType string) bool {
+	return mediaType == "text/plain" || mediaType == "text/markdown"
+}
+
+func parseMediaType(contentType string) (string, bool) {
 	contentType = strings.ToLower(contentType)
 
-	// Empty content-type is allowed since many servers do not set it correctly.
 	if contentType == "" {
-		return true
+		return "", true
 	}
 
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		// Fallback: allow common HTML content types when parsing fails.
-		return contentType == "text/html" || strings.HasPrefix(contentType, "text/html;") ||
-			contentType == "application/xhtml+xml" || strings.HasPrefix(contentType, "application/xhtml+xml;")
+		return "", false
 	}
 
-	return mediaType == "text/html" ||
-		mediaType == "application/xhtml+xml"
+	return mediaType, true
 }

@@ -368,10 +368,31 @@ func TestConvertHTMLToMarkdown(t *testing.T) {
 }
 
 func TestExtractContent_UnsupportedFormat(t *testing.T) {
-	tool := newTestTool(1000)
-	_, err := tool.extractContent("<p>test</p>", "xml", "")
+	_, err := extractContent("<p>test</p>", "xml", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported format")
+}
+
+func TestExtractContent_PlainTextResponse(t *testing.T) {
+	content := "# Title\n\nhello <world>"
+
+	got, err := extractResponseContent(content, formatText, "", "text/plain; charset=utf-8")
+	require.NoError(t, err)
+	assert.Equal(t, content, got)
+}
+
+func TestExtractContent_PlainTextMarkdownResponse(t *testing.T) {
+	content := "# Title\n\nhello <world>"
+
+	got, err := extractResponseContent(content, formatMarkdown, "", "text/markdown")
+	require.NoError(t, err)
+	assert.Equal(t, content, got)
+}
+
+func TestExtractContent_PlainTextHTMLResponse(t *testing.T) {
+	got, err := extractResponseContent("hello <world>", formatHTML, "", "text/plain")
+	require.NoError(t, err)
+	assert.Equal(t, "<html><body><pre>hello &lt;world&gt;</pre></body></html>", got)
 }
 
 func TestExtractBodyHTML(t *testing.T) {
@@ -612,6 +633,22 @@ func TestFetchURL_UnsupportedContentType(t *testing.T) {
 	_, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported content type")
+}
+
+func TestFetchURL_PlainTextSuccess(t *testing.T) {
+	content := "# Title\n\nhello <world>"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(10000)
+	result, err := tool.fetchURL(context.Background(), server.URL, "text")
+	require.NoError(t, err)
+	assert.Equal(t, content, result)
 }
 
 func TestFetchURL_InvalidRedirectTarget(t *testing.T) {
@@ -877,7 +914,9 @@ func TestIsAllowedContentType_EdgeCases(t *testing.T) {
 		{"empty", "", true},
 		{"malformed html prefix", "text/html///", false},
 		{"malformed xhtml prefix", "application/xhtml///", false},
-		{"text plain", "text/plain", false},
+		{"text plain", "text/plain", true},
+		{"text plain with charset", "text/plain; charset=utf-8", true},
+		{"text markdown", "text/markdown", true},
 		{"application json", "application/json", false},
 		{"text html with charset", "text/html; charset=utf-8", true},
 		{"xhtml with charset", "application/xhtml+xml; charset=utf-8", true},
