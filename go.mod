@@ -6,7 +6,7 @@ require (
 	github.com/JohannesKaufmann/html-to-markdown v1.6.0
 	github.com/PuerkitoBio/goquery v1.12.0
 	github.com/stretchr/testify v1.11.1
-	github.com/weave-agent/weave v0.0.4
+	github.com/weave-agent/weave v0.0.6
 )
 
 require (
