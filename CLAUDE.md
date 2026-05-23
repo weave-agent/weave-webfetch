@@ -18,10 +18,16 @@ This is a weave tool extension. It follows the standard pattern:
 
 The weave launcher auto-discovers the tool via package import.
 
+## Guardian integration
+
+`webfetch` listens for `sdk.GuardianRegisteredTopic` in `init()` and stores the registered guardian behind a package-level `sync.RWMutex`. `Execute()` validates that `url` is present, then calls `checkGuardian()` before URL validation or any HTTP request. Guardian requests use `sdk.GuardianActionNetwork` with `operation: fetch` and `url` metadata. Missing guardian permits the fetch; guardian errors and block or unresolved decisions return `sdk.ToolResult{IsError: true}` without making a request.
+
 ## Code style
 
 - Follow the weave codebase conventions.
 - Run `golangci-lint run` and `gofumpt -w .` before committing.
+- Use `make lint` for `golangci-lint run`.
+- Use `make test` for `go test ./...`.
 - Tests are required for all new functionality.
 - Use `moq` for generating mocks (already configured in weave's `CLAUDE.md`).
 

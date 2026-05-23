@@ -39,6 +39,10 @@ webfetch(url="https://example.com/article", format="markdown")
 
 > **Note on content types:** The tool accepts HTML, XHTML, plain text, markdown, and JSON content types (`text/html`, `application/xhtml+xml`, `text/plain`, `text/markdown`, `application/json`, and `*+json`). Other content types (XML, binary) are rejected.
 
+### Network permissions
+
+Before fetching a URL, `webfetch` submits the request to weave guardian as a network action. Depending on the active guardian profile, the fetch may proceed, prompt for approval, or return a guardian error without making the HTTP request.
+
 ### Configuration
 
 The tool can be configured via `weave.yaml`:

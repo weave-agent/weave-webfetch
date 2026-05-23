@@ -1,5 +1,8 @@
 # Guardian Integration for webfetch Tool
 
+## Status
+Completed.
+
 ## Overview
 Add guardian policy enforcement to the `webfetch` tool so that fetching content from URLs is subject to the guardian's allow/ask/block decisions. The `webfetch` tool makes HTTP requests — this is a `GuardianActionNetwork` action.
 
@@ -58,7 +61,7 @@ Add guardian policy enforcement to the `webfetch` tool so that fetching content 
 ```go
 func guardianRequest(rawURL string) sdk.GuardianRequest {
     return sdk.GuardianRequest{
-        ID:          newRequestID("webfetch-guardian"),
+        ID:          newRequestID(),
         ToolName:    "webfetch",
         Action:      sdk.GuardianActionNetwork,
         Description: "Fetch URL: " + rawURL,
@@ -77,5 +80,5 @@ func guardianRequest(rawURL string) sdk.GuardianRequest {
 4. Make HTTP request, process response
 
 ## Post-Completion
-- Manual verification: test webfetch with `ask` profile — should prompt for approval
-- Test with `auto` profile — should allow normal fetches, ask for unusual URLs
+- [ ] Manual verification: test webfetch with `ask` profile — should prompt for approval
+- [ ] Test with `auto` profile — should allow normal fetches, ask for unusual URLs

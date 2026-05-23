@@ -3,8 +3,6 @@ package webfetch
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -203,18 +201,13 @@ func (t *webfetchTool) Definition() sdk.ToolDef {
 	}
 }
 
-func newRequestID(prefix string) string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err == nil {
-		return prefix + "-" + hex.EncodeToString(b[:])
-	}
-
-	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), requestSeq.Add(1))
+func newRequestID() string {
+	return fmt.Sprintf("webfetch-guardian-%d-%d", time.Now().UnixNano(), requestSeq.Add(1))
 }
 
 func guardianRequest(rawURL string) sdk.GuardianRequest {
 	return sdk.GuardianRequest{
-		ID:          newRequestID("webfetch-guardian"),
+		ID:          newRequestID(),
 		ToolName:    "webfetch",
 		Action:      sdk.GuardianActionNetwork,
 		Description: "Fetch URL: " + rawURL,
@@ -225,31 +218,31 @@ func guardianRequest(rawURL string) sdk.GuardianRequest {
 	}
 }
 
-func checkGuardian(ctx context.Context, rawURL string) (sdk.GuardianRequest, *sdk.ToolResult) {
+func checkGuardian(ctx context.Context, rawURL string) *sdk.ToolResult {
 	req := guardianRequest(rawURL)
 
 	g := getGuardian()
 	if g == nil {
-		return req, nil
+		return nil
 	}
 
 	decision, err := g.Decide(ctx, req)
 	if err != nil {
-		return req, &sdk.ToolResult{Content: "guardian: " + err.Error(), IsError: true}
+		return &sdk.ToolResult{Content: "guardian: " + err.Error(), IsError: true}
 	}
 
 	switch decision.Action {
 	case sdk.GuardianDecisionAllow:
-		return req, nil
+		return nil
 	case sdk.GuardianDecisionBlock:
-		return req, &sdk.ToolResult{Content: formatGuardianBlock(req, decision), IsError: true}
+		return &sdk.ToolResult{Content: formatGuardianBlock(req, decision), IsError: true}
 	default:
 		decision.Action = sdk.GuardianDecisionBlock
 		if decision.Reason == "" {
 			decision.Reason = "guardian returned unresolved approval decision"
 		}
 
-		return req, &sdk.ToolResult{Content: formatGuardianBlock(req, decision), IsError: true}
+		return &sdk.ToolResult{Content: formatGuardianBlock(req, decision), IsError: true}
 	}
 }
 
@@ -288,7 +281,7 @@ func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.To
 		return sdk.ToolResult{Content: "error: url is required and must be non-empty", IsError: true}, nil
 	}
 
-	if _, result := checkGuardian(ctx, rawURL); result != nil {
+	if result := checkGuardian(ctx, rawURL); result != nil {
 		return *result, nil
 	}
 
