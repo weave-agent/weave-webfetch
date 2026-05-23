@@ -220,7 +220,7 @@ func guardianRequest(rawURL string) sdk.GuardianRequest {
 		Description: "Fetch URL: " + rawURL,
 		Metadata: map[string]any{
 			"operation": "fetch",
-			"url":       rawURL,
+			paramURL:    rawURL,
 		},
 	}
 }
@@ -264,9 +264,11 @@ func formatGuardianBlock(req sdk.GuardianRequest, decision sdk.GuardianDecision)
 	if rule == "" {
 		rule = decision.MatchedGrantID
 	}
+
 	if rule == "" {
 		rule = decision.ID
 	}
+
 	if rule != "" {
 		b.WriteString("\nrule: ")
 		b.WriteString(rule)

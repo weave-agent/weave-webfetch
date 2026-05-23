@@ -164,6 +164,7 @@ func TestWebfetchTool_Execute_InvalidFormat(t *testing.T) {
 
 func TestExecuteWithGuardian(t *testing.T) {
 	origGuardian := getGuardian()
+
 	setGuardian(nil)
 
 	t.Cleanup(func() {
@@ -172,6 +173,7 @@ func TestExecuteWithGuardian(t *testing.T) {
 
 	t.Run("allow decision permits fetch", func(t *testing.T) {
 		var gotReq sdk.GuardianRequest
+
 		requests := 0
 
 		setGuardian(&testGuardian{
@@ -188,9 +190,10 @@ func TestExecuteWithGuardian(t *testing.T) {
 
 		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
 			requests++
+
 			assert.Equal(t, "https://example.com/page", req.URL.String())
 
-			return htmlResponse(req, http.StatusOK, "<html><body><p>allowed fetch</p></body></html>"), nil
+			return htmlResponse(req, "<html><body><p>allowed fetch</p></body></html>"), nil
 		})
 
 		result, err := tool.Execute(context.Background(), map[string]any{
@@ -228,7 +231,7 @@ func TestExecuteWithGuardian(t *testing.T) {
 		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
 			requests++
 
-			return htmlResponse(req, http.StatusOK, "<html><body>blocked fetch</body></html>"), nil
+			return htmlResponse(req, "<html><body>blocked fetch</body></html>"), nil
 		})
 
 		result, err := tool.Execute(context.Background(), map[string]any{
@@ -252,7 +255,7 @@ func TestExecuteWithGuardian(t *testing.T) {
 		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
 			requests++
 
-			return htmlResponse(req, http.StatusOK, "<html><body><p>no guardian</p></body></html>"), nil
+			return htmlResponse(req, "<html><body><p>no guardian</p></body></html>"), nil
 		})
 
 		result, err := tool.Execute(context.Background(), map[string]any{
@@ -277,7 +280,7 @@ func TestExecuteWithGuardian(t *testing.T) {
 		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
 			requests++
 
-			return htmlResponse(req, http.StatusOK, "<html><body>policy error</body></html>"), nil
+			return htmlResponse(req, "<html><body>policy error</body></html>"), nil
 		})
 
 		result, err := tool.Execute(context.Background(), map[string]any{
@@ -464,10 +467,10 @@ func newGuardianTestTool(roundTrip roundTripFunc) *webfetchTool {
 	}
 }
 
-func htmlResponse(req *http.Request, statusCode int, body string) *http.Response {
+func htmlResponse(req *http.Request, body string) *http.Response {
 	return &http.Response{
-		StatusCode: statusCode,
-		Status:     fmt.Sprintf("%d %s", statusCode, http.StatusText(statusCode)),
+		StatusCode: http.StatusOK,
+		Status:     fmt.Sprintf("%d %s", http.StatusOK, http.StatusText(http.StatusOK)),
 		Header: http.Header{
 			"Content-Type": []string{"text/html"},
 		},

@@ -48,9 +48,9 @@ Add guardian policy enforcement to the `webfetch` tool so that fetching content 
 - [x] Run webfetch tests — must pass
 
 ### Task 3: Verify and cleanup
-- [ ] Run `make lint` in webfetch extension directory
-- [ ] Run full test suite for webfetch extension
-- [ ] Verify no regressions in existing webfetch functionality
+- [x] Run `make lint` in webfetch extension directory
+- [x] Run full test suite for webfetch extension
+- [x] Verify no regressions in existing webfetch functionality
 
 ## Technical Details
 
