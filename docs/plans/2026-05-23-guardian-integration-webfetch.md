@@ -39,13 +39,13 @@ Add guardian policy enforcement to the `webfetch` tool so that fetching content 
 - [x] Run webfetch tests — must pass before next task
 
 ### Task 2: Add guardian tests to webfetch_test.go
-- [ ] Write `TestExecuteWithGuardian` with subtests:
+- [x] Write `TestExecuteWithGuardian` with subtests:
   - "allow decision permits fetch"
   - "block decision returns guardian error"
   - "missing guardian permits fetch"
   - "guardian error returns tool error"
-- [ ] Add `testGuardian` mock helper
-- [ ] Run webfetch tests — must pass
+- [x] Add `testGuardian` mock helper
+- [x] Run webfetch tests — must pass
 
 ### Task 3: Verify and cleanup
 - [ ] Run `make lint` in webfetch extension directory

@@ -162,6 +162,135 @@ func TestWebfetchTool_Execute_InvalidFormat(t *testing.T) {
 	assert.Contains(t, result.Content, "format must be one of")
 }
 
+func TestExecuteWithGuardian(t *testing.T) {
+	origGuardian := getGuardian()
+	setGuardian(nil)
+
+	t.Cleanup(func() {
+		setGuardian(origGuardian)
+	})
+
+	t.Run("allow decision permits fetch", func(t *testing.T) {
+		var gotReq sdk.GuardianRequest
+		requests := 0
+
+		setGuardian(&testGuardian{
+			decideFn: func(_ context.Context, req sdk.GuardianRequest) (sdk.GuardianDecision, error) {
+				gotReq = req
+
+				return sdk.GuardianDecision{
+					ID:        "decision-allow",
+					RequestID: req.ID,
+					Action:    sdk.GuardianDecisionAllow,
+				}, nil
+			},
+		})
+
+		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
+			requests++
+			assert.Equal(t, "https://example.com/page", req.URL.String())
+
+			return htmlResponse(req, http.StatusOK, "<html><body><p>allowed fetch</p></body></html>"), nil
+		})
+
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    "https://example.com/page",
+			"format": "text",
+		})
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Contains(t, result.Content, "allowed fetch")
+		assert.Equal(t, 1, requests)
+
+		assert.NotEmpty(t, gotReq.ID)
+		assert.Equal(t, "webfetch", gotReq.ToolName)
+		assert.Equal(t, sdk.GuardianActionNetwork, gotReq.Action)
+		assert.Equal(t, "Fetch URL: https://example.com/page", gotReq.Description)
+		assert.Equal(t, "fetch", gotReq.Metadata["operation"])
+		assert.Equal(t, "https://example.com/page", gotReq.Metadata["url"])
+	})
+
+	t.Run("block decision returns guardian error", func(t *testing.T) {
+		requests := 0
+
+		setGuardian(&testGuardian{
+			decideFn: func(_ context.Context, req sdk.GuardianRequest) (sdk.GuardianDecision, error) {
+				return sdk.GuardianDecision{
+					ID:        "decision-block",
+					RequestID: req.ID,
+					Action:    sdk.GuardianDecisionBlock,
+					Profile:   "strict",
+					Reason:    "network blocked",
+				}, nil
+			},
+		})
+
+		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
+			requests++
+
+			return htmlResponse(req, http.StatusOK, "<html><body>blocked fetch</body></html>"), nil
+		})
+
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    "https://example.com/blocked",
+			"format": "text",
+		})
+		require.NoError(t, err)
+		assert.True(t, result.IsError)
+		assert.Contains(t, result.Content, "guardian: blocked")
+		assert.Contains(t, result.Content, "action: network")
+		assert.Contains(t, result.Content, "rule: strict")
+		assert.Contains(t, result.Content, "reason: network blocked")
+		assert.Equal(t, 0, requests)
+	})
+
+	t.Run("missing guardian permits fetch", func(t *testing.T) {
+		requests := 0
+
+		setGuardian(nil)
+
+		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
+			requests++
+
+			return htmlResponse(req, http.StatusOK, "<html><body><p>no guardian</p></body></html>"), nil
+		})
+
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    "https://example.com/no-guardian",
+			"format": "text",
+		})
+		require.NoError(t, err)
+		assert.False(t, result.IsError)
+		assert.Contains(t, result.Content, "no guardian")
+		assert.Equal(t, 1, requests)
+	})
+
+	t.Run("guardian error returns tool error", func(t *testing.T) {
+		requests := 0
+
+		setGuardian(&testGuardian{
+			decideFn: func(context.Context, sdk.GuardianRequest) (sdk.GuardianDecision, error) {
+				return sdk.GuardianDecision{}, errors.New("policy unavailable")
+			},
+		})
+
+		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
+			requests++
+
+			return htmlResponse(req, http.StatusOK, "<html><body>policy error</body></html>"), nil
+		})
+
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    "https://example.com/error",
+			"format": "text",
+		})
+		require.NoError(t, err)
+		assert.True(t, result.IsError)
+		assert.Contains(t, result.Content, "guardian: policy unavailable")
+		assert.Equal(t, 0, requests)
+	})
+}
+
 func TestFetchURL_UserAgent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "weave/1.0", r.Header.Get("User-Agent"))
@@ -317,6 +446,54 @@ func TestExtractTextFromHTML_ComplexStructure(t *testing.T) {
 	assert.Contains(t, got, "Item 2")
 	assert.Contains(t, got, "Sidebar content")
 	assert.Contains(t, got, "Footer info")
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func newGuardianTestTool(roundTrip roundTripFunc) *webfetchTool {
+	return &webfetchTool{
+		maxSize: 10000,
+		httpClient: &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: roundTrip,
+		},
+	}
+}
+
+func htmlResponse(req *http.Request, statusCode int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: statusCode,
+		Status:     fmt.Sprintf("%d %s", statusCode, http.StatusText(statusCode)),
+		Header: http.Header{
+			"Content-Type": []string{"text/html"},
+		},
+		Body:    io.NopCloser(strings.NewReader(body)),
+		Request: req,
+	}
+}
+
+type testGuardian struct {
+	decideFn func(context.Context, sdk.GuardianRequest) (sdk.GuardianDecision, error)
+}
+
+func (g *testGuardian) Decide(ctx context.Context, req sdk.GuardianRequest) (sdk.GuardianDecision, error) {
+	if g.decideFn != nil {
+		return g.decideFn(ctx, req)
+	}
+
+	return sdk.GuardianDecision{RequestID: req.ID, Action: sdk.GuardianDecisionAllow}, nil
+}
+
+func (g *testGuardian) Resolve(context.Context, string, sdk.GuardianResolution) error {
+	return nil
+}
+
+func (g *testGuardian) Snapshot(context.Context) (sdk.GuardianSnapshot, error) {
+	return sdk.GuardianSnapshot{}, nil
 }
 
 func TestConvertHTMLToMarkdown(t *testing.T) {
