@@ -362,7 +362,7 @@ func appendTruncationNotice(extracted string, maxSize int) string {
 }
 
 func extractResponseContent(content, format, baseURL, contentType string) (string, error) {
-	if isPlainTextContentType(contentType) {
+	if isTextLikeContentType(contentType) {
 		return extractPlainTextContent(content, format)
 	}
 
@@ -439,20 +439,23 @@ func isAllowedContentType(contentType string) bool {
 		return false
 	}
 
-	return mediaType == "" || isHTMLContentType(mediaType) || isPlainTextMediaType(mediaType)
+	return mediaType == "" || isHTMLContentType(mediaType) || isTextLikeMediaType(mediaType)
 }
 
-func isPlainTextContentType(contentType string) bool {
+func isTextLikeContentType(contentType string) bool {
 	mediaType, ok := parseMediaType(contentType)
-	return ok && isPlainTextMediaType(mediaType)
+	return ok && isTextLikeMediaType(mediaType)
 }
 
 func isHTMLContentType(mediaType string) bool {
 	return mediaType == "text/html" || mediaType == "application/xhtml+xml"
 }
 
-func isPlainTextMediaType(mediaType string) bool {
-	return mediaType == "text/plain" || mediaType == "text/markdown"
+func isTextLikeMediaType(mediaType string) bool {
+	return mediaType == "text/plain" ||
+		mediaType == "text/markdown" ||
+		mediaType == "application/json" ||
+		strings.HasSuffix(mediaType, "+json")
 }
 
 func parseMediaType(contentType string) (string, bool) {

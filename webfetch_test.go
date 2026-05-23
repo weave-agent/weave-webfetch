@@ -389,10 +389,26 @@ func TestExtractContent_PlainTextMarkdownResponse(t *testing.T) {
 	assert.Equal(t, content, got)
 }
 
-func TestExtractContent_PlainTextHTMLResponse(t *testing.T) {
-	got, err := extractResponseContent("hello <world>", formatHTML, "", "text/plain")
+func TestExtractContent_JSONResponse(t *testing.T) {
+	content := `{"name":"repo","private":false}`
+
+	got, err := extractResponseContent(content, formatMarkdown, "", "application/json; charset=utf-8")
 	require.NoError(t, err)
-	assert.Equal(t, "<html><body><pre>hello &lt;world&gt;</pre></body></html>", got)
+	assert.Equal(t, content, got)
+}
+
+func TestExtractContent_JSONHTMLResponse(t *testing.T) {
+	got, err := extractResponseContent(`{"name":"<repo>"}`, formatHTML, "", "application/json")
+	require.NoError(t, err)
+	assert.Equal(t, "<html><body><pre>{&#34;name&#34;:&#34;&lt;repo&gt;&#34;}</pre></body></html>", got)
+}
+
+func TestExtractContent_VendorJSONResponse(t *testing.T) {
+	content := `{"name":"repo"}`
+
+	got, err := extractResponseContent(content, formatText, "", "application/vnd.github+json")
+	require.NoError(t, err)
+	assert.Equal(t, content, got)
 }
 
 func TestExtractBodyHTML(t *testing.T) {
@@ -623,9 +639,9 @@ func TestFetchURL_TruncationNoticeWithinMaxSize(t *testing.T) {
 
 func TestFetchURL_UnsupportedContentType(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", "image/png")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"key": "value"}`))
+		_, _ = w.Write([]byte("png"))
 	}))
 	defer server.Close()
 
@@ -633,6 +649,22 @@ func TestFetchURL_UnsupportedContentType(t *testing.T) {
 	_, err := tool.fetchURL(context.Background(), server.URL, "text")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported content type")
+}
+
+func TestFetchURL_JSONSuccess(t *testing.T) {
+	content := `[{"name":"README.md","type":"file"}]`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+
+	tool := newTestTool(10000)
+	result, err := tool.fetchURL(context.Background(), server.URL, "markdown")
+	require.NoError(t, err)
+	assert.Equal(t, content, result)
 }
 
 func TestFetchURL_PlainTextSuccess(t *testing.T) {
@@ -917,7 +949,10 @@ func TestIsAllowedContentType_EdgeCases(t *testing.T) {
 		{"text plain", "text/plain", true},
 		{"text plain with charset", "text/plain; charset=utf-8", true},
 		{"text markdown", "text/markdown", true},
-		{"application json", "application/json", false},
+		{"application json", "application/json", true},
+		{"application json with charset", "application/json; charset=utf-8", true},
+		{"vendor json", "application/vnd.github+json", true},
+		{"image png", "image/png", false},
 		{"text html with charset", "text/html; charset=utf-8", true},
 		{"xhtml with charset", "application/xhtml+xml; charset=utf-8", true},
 	}

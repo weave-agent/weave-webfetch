@@ -33,11 +33,11 @@ webfetch(url="https://example.com/article", format="markdown")
 
 ### Output formats
 
-- **text**: For HTML, extracts the body text, collapses whitespace, and returns plain text. For plain-text responses, returns the response body unchanged.
-- **markdown**: For HTML, converts the full page to markdown. For plain-text responses, returns the response body unchanged.
-- **html**: For HTML, extracts the `<body>` HTML and wraps it in a minimal HTML document. For plain-text responses, escapes the response body in a `<pre>` element.
+- **text**: For HTML, extracts the body text, collapses whitespace, and returns plain text. For plain-text and JSON responses, returns the response body unchanged.
+- **markdown**: For HTML, converts the full page to markdown. For plain-text and JSON responses, returns the response body unchanged.
+- **html**: For HTML, extracts the `<body>` HTML and wraps it in a minimal HTML document. For plain-text and JSON responses, escapes the response body in a `<pre>` element.
 
-> **Note on content types:** The tool accepts HTML, XHTML, plain text, and markdown content types (`text/html`, `application/xhtml+xml`, `text/plain`, `text/markdown`). Other content types (JSON, XML, binary) are rejected.
+> **Note on content types:** The tool accepts HTML, XHTML, plain text, markdown, and JSON content types (`text/html`, `application/xhtml+xml`, `text/plain`, `text/markdown`, `application/json`, and `*+json`). Other content types (XML, binary) are rejected.
 
 ### Configuration
 
