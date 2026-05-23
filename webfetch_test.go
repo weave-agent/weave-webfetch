@@ -22,18 +22,8 @@ func newTestTool(maxSize int) *webfetchTool {
 	return &webfetchTool{
 		maxSize: maxSize,
 		httpClient: &http.Client{
-			Timeout: 5 * time.Second,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 5 {
-					return errors.New("too many redirects")
-				}
-
-				if err := validateURL(req.URL.String()); err != nil {
-					return fmt.Errorf("redirect target invalid: %w", err)
-				}
-
-				return nil
-			},
+			Timeout:       5 * time.Second,
+			CheckRedirect: checkRedirect,
 		},
 	}
 }
@@ -60,6 +50,15 @@ func TestGuardianRequest(t *testing.T) {
 	assert.Equal(t, "Fetch URL: https://example.com/path", req.Description)
 	assert.Equal(t, "fetch", req.Metadata["operation"])
 	assert.Equal(t, "https://example.com/path", req.Metadata["url"])
+}
+
+func TestGuardianRequestRedactsCredentials(t *testing.T) {
+	req := guardianRequest("https://user:secret@example.com/path")
+
+	assert.Equal(t, "Fetch URL: https://example.com/path", req.Description)
+	assert.Equal(t, "https://example.com/path", req.Metadata["url"])
+	assert.NotContains(t, req.Description, "secret")
+	assert.NotContains(t, req.Metadata["url"], "secret")
 }
 
 func TestFormatGuardianBlock(t *testing.T) {
@@ -353,6 +352,64 @@ func TestExecuteWithGuardian(t *testing.T) {
 		assert.True(t, result.IsError)
 		assert.Contains(t, result.Content, "guardian: policy unavailable")
 		assert.Equal(t, 0, requests)
+	})
+
+	t.Run("redirect target requires guardian approval", func(t *testing.T) {
+		sourceURL := "https://example.com/start"
+		targetURL := "https://redirect.example/path"
+		decisions := 0
+
+		withGuardian(t, &testGuardian{
+			decideFn: func(_ context.Context, req sdk.GuardianRequest) (sdk.GuardianDecision, error) {
+				decisions++
+
+				if req.Metadata["url"] == targetURL {
+					return sdk.GuardianDecision{
+						ID:        "decision-redirect-block",
+						RequestID: req.ID,
+						Action:    sdk.GuardianDecisionBlock,
+						Reason:    "redirect blocked",
+					}, nil
+				}
+
+				return sdk.GuardianDecision{
+					ID:        fmt.Sprintf("decision-allow-%d", decisions),
+					RequestID: req.ID,
+					Action:    sdk.GuardianDecisionAllow,
+				}, nil
+			},
+		})
+
+		requests := 0
+		tool := newGuardianTestTool(func(req *http.Request) (*http.Response, error) {
+			requests++
+
+			if req.URL.String() == targetURL {
+				t.Fatal("redirect target should not be fetched after guardian block")
+			}
+
+			return &http.Response{
+				StatusCode: http.StatusFound,
+				Status:     fmt.Sprintf("%d %s", http.StatusFound, http.StatusText(http.StatusFound)),
+				Header: http.Header{
+					"Location": []string{targetURL},
+				},
+				Body:    io.NopCloser(strings.NewReader("")),
+				Request: req,
+			}, nil
+		})
+		tool.httpClient.CheckRedirect = checkRedirect
+
+		result, err := tool.Execute(context.Background(), map[string]any{
+			"url":    sourceURL,
+			"format": "text",
+		})
+		require.NoError(t, err)
+		assert.True(t, result.IsError)
+		assert.Contains(t, result.Content, "guardian: blocked")
+		assert.Contains(t, result.Content, "reason: redirect blocked")
+		assert.Equal(t, 2, decisions)
+		assert.Equal(t, 1, requests)
 	})
 }
 

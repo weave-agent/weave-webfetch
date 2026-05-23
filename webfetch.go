@@ -158,19 +158,9 @@ func init() {
 		return &webfetchTool{
 			maxSize: maxSize,
 			httpClient: &http.Client{
-				Timeout:   time.Duration(timeout) * time.Second,
-				Transport: transport,
-				CheckRedirect: func(req *http.Request, via []*http.Request) error {
-					if len(via) >= 5 {
-						return errors.New("too many redirects")
-					}
-
-					if err := validateURL(req.URL.String()); err != nil {
-						return fmt.Errorf("redirect target invalid: %w", err)
-					}
-
-					return nil
-				},
+				Timeout:       time.Duration(timeout) * time.Second,
+				Transport:     transport,
+				CheckRedirect: checkRedirect,
 			},
 		}, nil
 	})
@@ -205,15 +195,28 @@ func newRequestID() string {
 	return fmt.Sprintf("webfetch-guardian-%d-%d", time.Now().UnixNano(), requestSeq.Add(1))
 }
 
+func guardianURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.User == nil {
+		return rawURL
+	}
+
+	u.User = nil
+
+	return u.String()
+}
+
 func guardianRequest(rawURL string) sdk.GuardianRequest {
+	safeURL := guardianURL(rawURL)
+
 	return sdk.GuardianRequest{
 		ID:          newRequestID(),
 		ToolName:    "webfetch",
 		Action:      sdk.GuardianActionNetwork,
-		Description: "Fetch URL: " + rawURL,
+		Description: "Fetch URL: " + safeURL,
 		Metadata: map[string]any{
 			"operation": "fetch",
-			paramURL:    rawURL,
+			paramURL:    safeURL,
 		},
 	}
 }
@@ -370,6 +373,22 @@ func validateURL(rawURL string) error {
 	port := u.Port()
 	if port != "" && port != "80" && port != "443" {
 		return errors.New("url must use standard port (80 or 443)")
+	}
+
+	return nil
+}
+
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+
+	if err := validateURL(req.URL.String()); err != nil {
+		return fmt.Errorf("redirect target invalid: %w", err)
+	}
+
+	if result := checkGuardian(req.Context(), req.URL.String()); result != nil {
+		return errors.New(result.Content)
 	}
 
 	return nil
