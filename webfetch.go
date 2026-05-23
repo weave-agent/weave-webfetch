@@ -3,6 +3,8 @@ package webfetch
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -12,6 +14,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -44,8 +48,40 @@ type webfetchTool struct {
 	httpClient *http.Client
 }
 
+var (
+	guardianMu sync.RWMutex
+	guardian   sdk.Guardian
+	requestSeq atomic.Uint64
+)
+
+func setGuardian(g sdk.Guardian) {
+	guardianMu.Lock()
+	guardian = g
+	guardianMu.Unlock()
+}
+
+func getGuardian() sdk.Guardian {
+	guardianMu.RLock()
+
+	g := guardian
+
+	guardianMu.RUnlock()
+
+	return g
+}
+
 //nolint:gochecknoinits // SDK pattern requires init() for tool registration.
 func init() {
+	sdk.OnBusReady(func(bus sdk.Bus) {
+		bus.On(sdk.GuardianRegisteredTopic, func(ev sdk.Event) error {
+			if g, ok := ev.Payload.(sdk.Guardian); ok {
+				setGuardian(g)
+			}
+
+			return nil
+		})
+	})
+
 	sdk.RegisterTool("webfetch", func(_ sdk.Config, _ sdk.PreferenceReader, cfg FetchConfig) (sdk.Tool, error) {
 		timeout := cfg.Timeout
 		if timeout <= 0 {
@@ -167,10 +203,91 @@ func (t *webfetchTool) Definition() sdk.ToolDef {
 	}
 }
 
+func newRequestID(prefix string) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return prefix + "-" + hex.EncodeToString(b[:])
+	}
+
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), requestSeq.Add(1))
+}
+
+func guardianRequest(rawURL string) sdk.GuardianRequest {
+	return sdk.GuardianRequest{
+		ID:          newRequestID("webfetch-guardian"),
+		ToolName:    "webfetch",
+		Action:      sdk.GuardianActionNetwork,
+		Description: "Fetch URL: " + rawURL,
+		Metadata: map[string]any{
+			"operation": "fetch",
+			"url":       rawURL,
+		},
+	}
+}
+
+func checkGuardian(ctx context.Context, rawURL string) (sdk.GuardianRequest, *sdk.ToolResult) {
+	req := guardianRequest(rawURL)
+
+	g := getGuardian()
+	if g == nil {
+		return req, nil
+	}
+
+	decision, err := g.Decide(ctx, req)
+	if err != nil {
+		return req, &sdk.ToolResult{Content: "guardian: " + err.Error(), IsError: true}
+	}
+
+	switch decision.Action {
+	case sdk.GuardianDecisionAllow:
+		return req, nil
+	case sdk.GuardianDecisionBlock:
+		return req, &sdk.ToolResult{Content: formatGuardianBlock(req, decision), IsError: true}
+	default:
+		decision.Action = sdk.GuardianDecisionBlock
+		if decision.Reason == "" {
+			decision.Reason = "guardian returned unresolved approval decision"
+		}
+
+		return req, &sdk.ToolResult{Content: formatGuardianBlock(req, decision), IsError: true}
+	}
+}
+
+func formatGuardianBlock(req sdk.GuardianRequest, decision sdk.GuardianDecision) string {
+	var b strings.Builder
+
+	b.WriteString("guardian: blocked")
+	b.WriteString("\naction: ")
+	b.WriteString(string(req.Action))
+
+	rule := decision.Profile
+	if rule == "" {
+		rule = decision.MatchedGrantID
+	}
+	if rule == "" {
+		rule = decision.ID
+	}
+	if rule != "" {
+		b.WriteString("\nrule: ")
+		b.WriteString(rule)
+	}
+
+	if decision.Reason != "" {
+		b.WriteString("\nreason: ")
+		b.WriteString(decision.Reason)
+	}
+
+	return b.String()
+}
+
 func (t *webfetchTool) Execute(ctx context.Context, args map[string]any) (sdk.ToolResult, error) {
 	rawURL, ok := args[paramURL].(string)
 	if !ok || strings.TrimSpace(rawURL) == "" {
 		return sdk.ToolResult{Content: "error: url is required and must be non-empty", IsError: true}, nil
+	}
+
+	if _, result := checkGuardian(ctx, rawURL); result != nil {
+		return *result, nil
 	}
 
 	if err := validateURL(rawURL); err != nil {

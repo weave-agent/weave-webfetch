@@ -51,6 +51,33 @@ func TestWebfetchTool_Definition(t *testing.T) {
 	assert.NotNil(t, def.Parameters)
 }
 
+func TestGuardianRequest(t *testing.T) {
+	req := guardianRequest("https://example.com/path")
+
+	assert.Contains(t, req.ID, "webfetch-guardian-")
+	assert.Equal(t, "webfetch", req.ToolName)
+	assert.Equal(t, sdk.GuardianActionNetwork, req.Action)
+	assert.Equal(t, "Fetch URL: https://example.com/path", req.Description)
+	assert.Equal(t, "fetch", req.Metadata["operation"])
+	assert.Equal(t, "https://example.com/path", req.Metadata["url"])
+}
+
+func TestFormatGuardianBlock(t *testing.T) {
+	req := sdk.GuardianRequest{Action: sdk.GuardianActionNetwork}
+	decision := sdk.GuardianDecision{
+		ID:      "decision-1",
+		Profile: "auto",
+		Reason:  "network access denied",
+	}
+
+	got := formatGuardianBlock(req, decision)
+
+	assert.Contains(t, got, "guardian: blocked")
+	assert.Contains(t, got, "action: network")
+	assert.Contains(t, got, "rule: auto")
+	assert.Contains(t, got, "reason: network access denied")
+}
+
 func TestWebfetchTool_Execute_MissingURL(t *testing.T) {
 	tool := newTestTool(1000)
 	result, err := tool.Execute(context.Background(), map[string]any{})
